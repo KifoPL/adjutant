@@ -101,11 +101,8 @@ public class GoogleOAuthManager : IPendingSignInCanceller
             redirectUri,
             cancellationToken);
 
-        if (_cancellations.GetValueOrDefault(pending.AccountId) != pending.Generation)
-        {
-            throw new InvalidOperationException(
-                "The account was removed, changed or signed out while you were signing in. Start the sign-in again.");
-        }
+        if (WasCancelled(pending))
+            throw SignInCancelled();
 
         // Store the token using FileDataStore at the same path the CLI uses.
         // FileDataStore names files as "{TypeFullName}-{key}", so key "user" produces
@@ -114,9 +111,24 @@ public class GoogleOAuthManager : IPendingSignInCanceller
         var dataStore = new FileDataStore(credPath, true);
         await dataStore.StoreAsync("user", tokenResponse);
 
+        // A cancel can land between the check above and the write. Credentials are always deleted
+        // after the cancel, so either that delete runs after this write, or this check sees the
+        // cancel and takes the token back out.
+        if (WasCancelled(pending))
+        {
+            await dataStore.DeleteAsync<TokenResponse>("user");
+            throw SignInCancelled();
+        }
+
         _logger.LogInformation("Google OAuth tokens stored for account {AccountId}", pending.AccountId);
         return pending.AccountId;
     }
+
+    private bool WasCancelled(PendingOAuthState pending) =>
+        _cancellations.GetValueOrDefault(pending.AccountId) != pending.Generation;
+
+    private static InvalidOperationException SignInCancelled() =>
+        new("The account was removed, changed or signed out while you were signing in. Start the sign-in again.");
 
     private static GoogleAuthorizationCodeFlow CreateFlow(string clientId, string clientSecret)
     {

@@ -64,8 +64,11 @@ public class McpAttachmentScopeTests
 
         using var response = await client.PostAsync("/attachments", upload);
 
-        Assert.AreEqual(HttpStatusCode.TooManyRequests, response.StatusCode);
-        StringAssert.Contains(await response.Content.ReadAsStringAsync(), "Your attachment quota is full");
+        // Not 429 or 5xx, which HTTP clients retry on their own.
+        Assert.AreEqual(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        StringAssert.Contains(body, "Attachment quota full");
+        StringAssert.Contains(body, "Your attachment quota is full");
     }
 
     [TestMethod]

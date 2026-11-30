@@ -20,7 +20,6 @@ public static class AttachmentEndpoints
             .Produces<UploadResponse>(StatusCodes.Status201Created)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
-            .ProducesProblem(StatusCodes.Status429TooManyRequests)
             .ProducesProblem(StatusCodes.Status507InsufficientStorage);
 
         group.MapGet("/{attachmentId}", DownloadAsync)
@@ -121,13 +120,14 @@ public static class AttachmentEndpoints
                     title: "Attachment too large",
                     detail: "Each upload must be 10 MB or less.",
                     statusCode: StatusCodes.Status413PayloadTooLarge),
-                // 429, not 507: the limit is this caller's own share, and it frees up as their
-                // attachments are sent, deleted or expire. The server itself still has room.
+                // 413, not 507 or 429: the limit is this caller's own share, and the server itself
+                // still has room. HTTP clients and resilience handlers retry 429 and 5xx on their
+                // own, which cannot help until the caller sends or deletes attachments, or they expire.
                 AttachmentPutResult.OwnerQuotaFull => Results.Problem(
                     title: "Attachment quota full",
                     detail: "Your attachment quota is full. Send or delete attachments you uploaded, " +
                             "or wait for them to expire, then try again.",
-                    statusCode: StatusCodes.Status429TooManyRequests),
+                    statusCode: StatusCodes.Status413PayloadTooLarge),
                 _ => Results.Problem(
                     title: "Attachment store full",
                     detail: "Server attachment cache is at capacity. Try again in a few minutes.",
