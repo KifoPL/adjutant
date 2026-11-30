@@ -289,6 +289,47 @@ public class FileMcpKeyStoreTests
     }
 
     [TestMethod]
+    public void Validate_ARefusedKeyIsNotReturnedAndNotMarkedAsUsed()
+    {
+        var store = CreateStore();
+        var (key, secret) = store.Create("agent", owner: "owner@example.com");
+
+        Assert.IsNull(store.Validate(secret, candidate => candidate.Owner != "owner@example.com"));
+        Assert.IsNull(store.List().Single(k => k.Id == key.Id).LastUsedUtc);
+
+        Assert.AreEqual(key.Id, store.Validate(secret, _ => true)?.Id);
+        Assert.AreEqual(_clock.Now, store.List().Single(k => k.Id == key.Id).LastUsedUtc);
+    }
+
+    [TestMethod]
+    public void BootstrapOwner_ComesFromTheEnvironmentOnlyWithTheEnvironmentKey()
+    {
+        string[] names = ["ADJUTANT_MCP_KEY", "ADJUTANT_MCP_KEY_OWNER", "CALENDAR_MCP_MCP_KEY", "CALENDAR_MCP_MCP_KEY_OWNER"];
+        var saved = names.ToDictionary(n => n, Environment.GetEnvironmentVariable);
+        try
+        {
+            foreach (var name in names)
+                Environment.SetEnvironmentVariable(name, null);
+
+            // The pre-rename CALENDAR_MCP_ names work for the owner as they do for the key.
+            Environment.SetEnvironmentVariable("CALENDAR_MCP_MCP_KEY", "legacy-environment-key");
+            Environment.SetEnvironmentVariable("CALENDAR_MCP_MCP_KEY_OWNER", "Owner@Example.com");
+            Assert.AreEqual("owner@example.com", CreateStore().Validate("legacy-environment-key")?.Owner);
+
+            // A key passed in directly does not pick up the machine's owner variable.
+            Environment.SetEnvironmentVariable("ADJUTANT_MCP_KEY_OWNER", "someone@example.com");
+            var direct = CreateStore(bootstrapSecret: "from-the-test").Validate("from-the-test");
+            Assert.IsNotNull(direct);
+            Assert.IsNull(direct.Owner);
+        }
+        finally
+        {
+            foreach (var (name, value) in saved)
+                Environment.SetEnvironmentVariable(name, value);
+        }
+    }
+
+    [TestMethod]
     public void HasUsableKey_IsFalseOnAnEmptyStore()
     {
         Assert.IsFalse(CreateStore().HasUsableKey);

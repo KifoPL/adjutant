@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Adjutant.Core.Configuration;
 using Adjutant.Core.Models;
 using Spectre.Console;
 
@@ -6,27 +7,11 @@ namespace Adjutant.Cli.Commands;
 
 internal static class AccountConfigurationEntry
 {
-    public static AccountInfo Read(Dictionary<string, JsonElement> account)
-    {
-        string? ReadString(string pascal, string camel) =>
-            account.TryGetValue(pascal, out var value) || account.TryGetValue(camel, out value) ? value.GetString() : null;
-
-        var providerConfig = account.TryGetValue("ProviderConfig", out var config) || account.TryGetValue("providerConfig", out config)
-            ? config.Deserialize<Dictionary<string, string>>()
-            : null;
-        var enabled = !(account.TryGetValue("Enabled", out var value) || account.TryGetValue("enabled", out value)) ||
-            value.ValueKind != JsonValueKind.False;
-        return new AccountInfo
-        {
-            Id = ReadString("Id", "id") ?? "",
-            DisplayName = ReadString("DisplayName", "displayName") ?? "",
-            Provider = ReadString("Provider", "provider") ?? "",
-            Owner = ReadString("Owner", "owner"),
-            OrganizationId = ReadString("OrganizationId", "organizationId") ?? AccountInfo.DefaultOrganizationId,
-            Enabled = enabled,
-            ProviderConfig = providerConfig ?? new()
-        };
-    }
+    /// <summary>
+    /// Reads an account entry. Hand-edited numbers and booleans are read as text, so one account's
+    /// settings never make a command about another account fail.
+    /// </summary>
+    public static AccountInfo Read(Dictionary<string, JsonElement> account) => AccountConfigJson.ReadAccount(account);
 
     public static void AddOrReplace(List<Dictionary<string, object>> accounts, string accountId, Dictionary<string, object> account)
     {

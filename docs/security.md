@@ -102,6 +102,11 @@ the registration and federates only the *sign-in* to the admin console's provide
   The token's own entry and the approval it came from must also still be valid in `identity.db`.
 - **Disconnect.** **MCP Access** lists the apps approved by the signed-in user. **Disconnect**
   revokes that user's grants and tokens for the app. It can connect again through the consent page.
+- **Disconnect for all users.** A console session signed in with the admin token is the instance
+  admin. Its **MCP Access** page lists the apps of every user, and **Disconnect for all users**
+  revokes every approval and token issued to the app, for example when a client is compromised.
+  Each user must connect the app and approve it again. When token login is off (it turns off after
+  the first provider sign-in), set `AdminAuth:AllowTokenLogin` to `true` to sign in with the token.
 - **Keys at rest.** Token signing and encryption keys are generated on first start and stored in
   `oauth-keys/`, encrypted with the DataProtection keyring, unless supplied through configuration.
   Clients, approvals and refresh tokens are in `identity.db`; token values are stored hashed by

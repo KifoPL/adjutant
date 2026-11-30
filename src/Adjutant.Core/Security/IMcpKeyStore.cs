@@ -28,9 +28,14 @@ public interface IMcpKeyStore
 
     /// <summary>
     /// Returns the key matching <paramref name="presentedSecret"/>, or null when the
-    /// secret is absent, malformed, unknown, revoked, or expired.
+    /// secret is absent, malformed, unknown, revoked, or expired, or when <paramref name="isAllowed"/>
+    /// refuses the matching key. Only a key that is returned has its last-use time updated.
     /// </summary>
-    McpApiKey? Validate(string? presentedSecret);
+    /// <param name="presentedSecret">The secret the caller presented.</param>
+    /// <param name="isAllowed">
+    /// An extra check on the matching key, for example that its owner is still allowed. Null allows every key.
+    /// </param>
+    McpApiKey? Validate(string? presentedSecret, Func<McpApiKey, bool>? isAllowed = null);
 
     /// <summary>
     /// True when at least one credential can authenticate — a persisted key that is neither

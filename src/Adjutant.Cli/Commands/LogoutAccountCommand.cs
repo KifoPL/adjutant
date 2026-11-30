@@ -59,7 +59,7 @@ public class LogoutAccountCommand : AsyncCommand<LogoutAccountCommand.Settings>
             var accounts = accountsElement.Deserialize<List<Dictionary<string, JsonElement>>>();
             var account = accounts?.FirstOrDefault(a =>
                 (a.TryGetValue("Id", out var idElem) || a.TryGetValue("id", out idElem)) &&
-                idElem.GetString() == settings.AccountId);
+                AccountConfigJson.AsString(idElem) == settings.AccountId);
 
             if (account == null)
             {
@@ -72,7 +72,7 @@ public class LogoutAccountCommand : AsyncCommand<LogoutAccountCommand.Settings>
                     {
                         if (acc.TryGetValue("id", out var id) || acc.TryGetValue("Id", out id))
                         {
-                            AnsiConsole.MarkupLine($"  - {id.GetString()}");
+                            AnsiConsole.MarkupLine($"  - {AccountConfigJson.AsString(id)}");
                         }
                     }
                 }
@@ -82,11 +82,11 @@ public class LogoutAccountCommand : AsyncCommand<LogoutAccountCommand.Settings>
             // Get account details - support both PascalCase and camelCase
             string? provider = null;
             if (account.TryGetValue("Provider", out var provElem) || account.TryGetValue("provider", out provElem))
-                provider = provElem.GetString();
+                provider = AccountConfigJson.AsString(provElem);
 
             string? displayName = null;
             if (account.TryGetValue("DisplayName", out var nameElem) || account.TryGetValue("displayName", out nameElem))
-                displayName = nameElem.GetString();
+                displayName = AccountConfigJson.AsString(nameElem);
 
             AnsiConsole.MarkupLine($"[dim]Account: {displayName ?? settings.AccountId}[/]");
             AnsiConsole.MarkupLine($"[dim]Provider: {provider}[/]");

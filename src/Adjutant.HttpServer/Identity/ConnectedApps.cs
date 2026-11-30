@@ -37,7 +37,8 @@ internal sealed class ConnectedApps(IServiceScopeFactory scopes, TimeProvider ti
     /// refresh token, so one that stopped refreshing drops off the list once its refresh token runs
     /// out. Several sign-ins of the same client are one entry.
     /// </summary>
-    public async Task<IReadOnlyList<ConnectedApp>> ListAsync(string subject, CancellationToken cancellationToken = default)
+    /// <param name="subject">The user whose approvals to list, or null for every user's (the instance admin's view).</param>
+    public async Task<IReadOnlyList<ConnectedApp>> ListAsync(string? subject, CancellationToken cancellationToken = default)
     {
         var now = time.GetUtcNow().UtcDateTime;
         await using var scope = scopes.CreateAsyncScope();
@@ -46,7 +47,7 @@ internal sealed class ConnectedApps(IServiceScopeFactory scopes, TimeProvider ti
         // Access and refresh tokens only: an authorization code alone is a sign-in that was never
         // finished, not a connected app.
         var rows = await db.Set<OpenIddictEntityFrameworkCoreAuthorization>()
-            .Where(a => a.Subject == subject && a.Status == Statuses.Valid && a.Application != null &&
+            .Where(a => (subject == null || a.Subject == subject) && a.Status == Statuses.Valid && a.Application != null &&
                         a.Tokens.Any(t => (t.Type == TokenTypeIdentifiers.AccessToken || t.Type == TokenTypeIdentifiers.RefreshToken) &&
                                           t.Status == Statuses.Valid && (t.ExpirationDate == null || t.ExpirationDate > now)))
             .Select(a => new
@@ -108,6 +109,31 @@ internal sealed class ConnectedApps(IServiceScopeFactory scopes, TimeProvider ti
 
         logger.LogInformation(
             "Disconnected MCP client {ApplicationId} for the signed-in user: its approvals and tokens are revoked",
+            applicationId);
+        return true;
+    }
+
+    /// <summary>
+    /// Revokes every user's approvals and tokens for this client, for an instance admin who must cut
+    /// off a compromised client. The client stays registered and can connect again through the
+    /// consent page. Returns false when there is no such client.
+    /// </summary>
+    public async Task<bool> DisconnectForAllUsersAsync(string applicationId, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(applicationId);
+        await using var scope = scopes.CreateAsyncScope();
+        var applications = scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>();
+        var application = await applications.FindByIdAsync(applicationId, cancellationToken);
+        if (application is null)
+            return false;
+
+        await scope.ServiceProvider.GetRequiredService<IOpenIddictAuthorizationManager>()
+            .RevokeByApplicationIdAsync(applicationId, cancellationToken);
+        await scope.ServiceProvider.GetRequiredService<IOpenIddictTokenManager>()
+            .RevokeByApplicationIdAsync(applicationId, cancellationToken);
+
+        logger.LogInformation(
+            "Disconnected MCP client {ApplicationId} for all users: every approval and token issued to it is revoked",
             applicationId);
         return true;
     }

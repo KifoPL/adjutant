@@ -79,7 +79,7 @@ public class TestAccountCommand : AsyncCommand<TestAccountCommand.Settings>
             var accounts = accountsElement.Deserialize<List<Dictionary<string, JsonElement>>>();
             var account = accounts?.FirstOrDefault(a =>
                 (a.TryGetValue("Id", out var idElem) || a.TryGetValue("id", out idElem)) &&
-                idElem.GetString() == settings.AccountId);
+                AccountConfigJson.AsString(idElem) == settings.AccountId);
 
             if (account == null)
             {
@@ -90,7 +90,7 @@ public class TestAccountCommand : AsyncCommand<TestAccountCommand.Settings>
             // Get account details - support both PascalCase and camelCase
             string? provider = null;
             if (account.TryGetValue("Provider", out var provElem) || account.TryGetValue("provider", out provElem))
-                provider = provElem.GetString();
+                provider = AccountConfigJson.AsString(provElem);
 
             if (string.IsNullOrEmpty(provider))
             {
@@ -107,7 +107,7 @@ public class TestAccountCommand : AsyncCommand<TestAccountCommand.Settings>
             }
 
             var providerConfig = new Dictionary<string, string>(
-                providerConfigElem.Deserialize<Dictionary<string, string>>() ?? new(),
+                AccountConfigJson.ReadProviderConfig(providerConfigElem),
                 StringComparer.OrdinalIgnoreCase);
 
             return provider.ToLowerInvariant() switch

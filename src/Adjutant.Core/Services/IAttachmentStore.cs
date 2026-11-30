@@ -17,6 +17,13 @@ public interface IAttachmentStore
     StoredAttachment? Put(string name, string? contentType, byte[] bytes, string? sourceAccountId = null);
 
     /// <summary>
+    /// Stores <paramref name="bytes"/> like <see cref="Put"/>, and tells why it was refused:
+    /// the file is over the per-attachment cap, the caller's own quota is full, or the server-wide
+    /// cache is full. <paramref name="stored"/> is set only when the result is <see cref="AttachmentPutResult.Stored"/>.
+    /// </summary>
+    AttachmentPutResult TryPut(string name, string? contentType, byte[] bytes, out StoredAttachment? stored, string? sourceAccountId = null);
+
+    /// <summary>
     /// Atomically removes and returns the entry. Returns <c>null</c> if the
     /// ID is unknown, expired, or outside the caller's access. Use this for single-use consumption
     /// paths (e.g. send_email).
@@ -43,6 +50,21 @@ public interface IAttachmentStore
     /// also reject expired entries lazily.
     /// </summary>
     void EvictExpired();
+}
+
+/// <summary>The outcome of <see cref="IAttachmentStore.TryPut"/>.</summary>
+public enum AttachmentPutResult
+{
+    Stored,
+
+    /// <summary>The file is over <see cref="AttachmentStoreOptions.MaxBytesPerAttachment"/>.</summary>
+    TooLarge,
+
+    /// <summary>The caller's attachments would exceed <see cref="AttachmentStoreOptions.MaxBytesPerOwner"/>.</summary>
+    OwnerQuotaFull,
+
+    /// <summary>All attachments together would exceed <see cref="AttachmentStoreOptions.MaxTotalBytes"/>.</summary>
+    CacheFull
 }
 
 public sealed class StoredAttachment

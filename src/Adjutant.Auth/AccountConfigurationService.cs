@@ -22,15 +22,24 @@ public sealed class AccountConfigurationService : IAccountConfigurationService
     private readonly SemaphoreSlim _fileLock = new(1, 1);
     private readonly ILogger<AccountConfigurationService> _logger;
     private readonly IM365AuthenticationService? _m365Auth;
+    private readonly IReadOnlyList<IPendingSignInCanceller> _pendingSignIns;
 
     /// <param name="m365Auth">
     /// The server's Microsoft sign-in service. When given, clearing or removing an account's
     /// credentials also drops the tokens that the service holds in memory.
     /// </param>
-    public AccountConfigurationService(ILogger<AccountConfigurationService> logger, IM365AuthenticationService? m365Auth = null)
+    /// <param name="pendingSignIns">
+    /// The server's running sign-in flows. They are cancelled before an account's credentials are
+    /// cleared, so a flow that finishes late cannot store tokens again.
+    /// </param>
+    public AccountConfigurationService(
+        ILogger<AccountConfigurationService> logger,
+        IM365AuthenticationService? m365Auth = null,
+        IEnumerable<IPendingSignInCanceller>? pendingSignIns = null)
     {
         _logger = logger;
         _m365Auth = m365Auth;
+        _pendingSignIns = pendingSignIns?.ToList() ?? [];
     }
 
     public async Task<IReadOnlyList<AccountInfo>> GetAllAccountsFromConfigAsync(CancellationToken ct = default)
@@ -107,6 +116,7 @@ public sealed class AccountConfigurationService : IAccountConfigurationService
     public async Task RemoveAccountAsync(string accountId, bool clearCredentials = false, CancellationToken ct = default)
     {
         string? provider = null;
+        string? ownedAccountId = null;
 
         await _fileLock.WaitAsync(ct);
         try
@@ -122,9 +132,7 @@ public sealed class AccountConfigurationService : IAccountConfigurationService
             provider = GetStringProperty(node, "Provider");
             if (GetStringProperty(node, "Owner") is not null)
             {
-                var storedId = GetStringProperty(node, "Id") ?? accountId;
-                _m365Auth?.ForgetAccount(storedId);
-                ConfigurationPaths.DeleteAccountCredentialFiles(storedId);
+                ownedAccountId = GetStringProperty(node, "Id") ?? accountId;
                 clearCredentials = false;
             }
 
@@ -137,6 +145,11 @@ public sealed class AccountConfigurationService : IAccountConfigurationService
         {
             _fileLock.Release();
         }
+
+        // The account is removed first, so a failure here cannot leave it configured. Its leftover
+        // credentials still block another owner from reusing the ID (see AddAccountAsync).
+        if (ownedAccountId is not null)
+            DeleteOwnedAccountCredentials(ownedAccountId);
 
         if (clearCredentials && provider is not null)
         {
@@ -399,12 +412,38 @@ public sealed class AccountConfigurationService : IAccountConfigurationService
         return result;
     }
 
+    /// <summary>
+    /// Stops everything that could still write tokens for the account: running sign-ins first,
+    /// then the in-memory MSAL client (which also stops it writing its cache).
+    /// </summary>
+    private void StopTokenWriters(string accountId)
+    {
+        foreach (var pending in _pendingSignIns)
+            pending.CancelPendingSignIns(accountId);
+        _m365Auth?.ForgetAccount(accountId);
+    }
+
+    private void DeleteOwnedAccountCredentials(string accountId)
+    {
+        try
+        {
+            StopTokenWriters(accountId);
+            ConfigurationPaths.DeleteAccountCredentialFiles(accountId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex,
+                "Removed account '{AccountId}' but could not delete its stored credentials. Another owner cannot reuse the ID until they are deleted.",
+                accountId);
+        }
+    }
+
     private void ClearMicrosoftCredentials(string accountId)
     {
         try
         {
-            // Drop the in-memory client first, so no call gets a token from it after this point.
-            _m365Auth?.ForgetAccount(accountId);
+            // Stop sign-ins and the in-memory client first, so nothing writes tokens after the delete.
+            StopTokenWriters(accountId);
             // Also clears the macOS Keychain entry, where MSAL keeps the tokens on that platform.
             ConfigurationPaths.DeleteMsalTokenCache(accountId);
             _logger.LogInformation("Cleared MSAL token cache for account '{AccountId}'", accountId);
@@ -417,6 +456,10 @@ public sealed class AccountConfigurationService : IAccountConfigurationService
 
     private void ClearGoogleCredentials(string accountId)
     {
+        // A Google consent that finishes after this point must not store tokens again.
+        foreach (var pending in _pendingSignIns)
+            pending.CancelPendingSignIns(accountId);
+
         var credDir = ConfigurationPaths.GetGoogleCredentialsDirectory(accountId);
         if (Directory.Exists(credDir))
         {

@@ -82,7 +82,11 @@ public sealed class FileMcpKeyStore : IMcpKeyStore
     /// <param name="filePath">Overridable for tests; defaults to the shared data directory.</param>
     /// <param name="bootstrapSecret">Overridable for tests; defaults to the environment variable.</param>
     /// <param name="time">Overridable for tests; defaults to the system clock.</param>
-    /// <param name="bootstrapOwner">Overridable for tests; defaults to the environment variable.</param>
+    /// <param name="bootstrapOwner">
+    /// Overridable for tests. Defaults to the environment variable, but only when
+    /// <paramref name="bootstrapSecret"/> also comes from the environment: a key supplied directly
+    /// never picks up an owner from the machine's environment.
+    /// </param>
     public FileMcpKeyStore(
         ILogger<FileMcpKeyStore> logger,
         string? filePath = null,
@@ -98,7 +102,8 @@ public sealed class FileMcpKeyStore : IMcpKeyStore
         _bootstrapHash = string.IsNullOrWhiteSpace(bootstrap) ? null : ComputeHash(bootstrap);
         _bootstrapKey = BootstrapKey with
         {
-            Owner = AdminEmailAllowList.Normalize(bootstrapOwner ?? Environment.GetEnvironmentVariable(BootstrapOwnerEnvVariable))
+            Owner = AdminEmailAllowList.Normalize(
+                bootstrapOwner ?? (bootstrapSecret is null ? LegacyNames.GetEnvironmentVariable("MCP_KEY_OWNER") : null))
         };
 
         Load();
@@ -182,7 +187,7 @@ public sealed class FileMcpKeyStore : IMcpKeyStore
         }
     }
 
-    public McpApiKey? Validate(string? presentedSecret)
+    public McpApiKey? Validate(string? presentedSecret, Func<McpApiKey, bool>? isAllowed = null)
     {
         if (string.IsNullOrWhiteSpace(presentedSecret))
             return null;
@@ -192,7 +197,7 @@ public sealed class FileMcpKeyStore : IMcpKeyStore
         if (_bootstrapHash is not null &&
             CryptographicOperations.FixedTimeEquals(presentedHash, _bootstrapHash))
         {
-            return _bootstrapKey;
+            return isAllowed is null || isAllowed(_bootstrapKey) ? _bootstrapKey : null;
         }
 
         var now = _time.GetUtcNow();
@@ -219,6 +224,10 @@ public sealed class FileMcpKeyStore : IMcpKeyStore
                     LogExpiredUse(candidate, now);
                     continue;
                 }
+
+                // A refused key (its owner left the allow-list) must not look recently used.
+                if (isAllowed is not null && !isAllowed(candidate))
+                    continue;
 
                 match = candidate;
                 Touch(i, now);

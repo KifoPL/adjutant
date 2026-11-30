@@ -38,12 +38,17 @@ public sealed class InMemoryAttachmentStore : IAttachmentStore
 
     private McpCallerContext Caller => _callerContext?.Current ?? McpCallerContext.Unrestricted;
 
-    public StoredAttachment? Put(string name, string? contentType, byte[] bytes, string? sourceAccountId = null)
+    public StoredAttachment? Put(string name, string? contentType, byte[] bytes, string? sourceAccountId = null) =>
+        TryPut(name, contentType, bytes, out var stored, sourceAccountId) == AttachmentPutResult.Stored ? stored : null;
+
+    public AttachmentPutResult TryPut(
+        string name, string? contentType, byte[] bytes, out StoredAttachment? stored, string? sourceAccountId = null)
     {
         ArgumentNullException.ThrowIfNull(bytes);
+        stored = null;
         if (bytes.Length > _options.MaxBytesPerAttachment)
         {
-            return null;
+            return AttachmentPutResult.TooLarge;
         }
 
         var caller = Caller;
@@ -63,25 +68,31 @@ public sealed class InMemoryAttachmentStore : IAttachmentStore
         lock (_gate)
         {
             EvictExpiredCore();
-            if (_totalBytes + bytes.Length > _options.MaxTotalBytes)
-            {
-                return null;
-            }
+            // The caller's own quota is checked first: when both are exceeded, freeing their own
+            // attachments is what the caller can act on.
+            (string, string)? ownerKey = null;
+            long ownerBytes = 0;
             if (entry.Owner is { } owner && bytes.Length > 0)
             {
-                var key = (entry.OrganizationId, owner);
-                var ownerBytes = _ownerBytes.GetValueOrDefault(key) + bytes.Length;
+                ownerKey = (entry.OrganizationId, owner);
+                ownerBytes = _ownerBytes.GetValueOrDefault(ownerKey.Value) + bytes.Length;
                 if (ownerBytes > _options.MaxBytesPerOwner)
-                    return null;
-                _ownerBytes[key] = ownerBytes;
+                    return AttachmentPutResult.OwnerQuotaFull;
             }
+            if (_totalBytes + bytes.Length > _options.MaxTotalBytes)
+            {
+                return AttachmentPutResult.CacheFull;
+            }
+            if (ownerKey is { } key)
+                _ownerBytes[key] = ownerBytes;
             _entries[id] = entry;
             _totalBytes += bytes.Length;
         }
 
         _logger.LogDebug("Stored attachment {Id} ({Name}, {Size} bytes), expires {ExpiresAt:O}",
             id, entry.Name, bytes.Length, entry.ExpiresAt);
-        return entry;
+        stored = entry;
+        return AttachmentPutResult.Stored;
     }
 
     public StoredAttachment? TryConsume(string attachmentId)

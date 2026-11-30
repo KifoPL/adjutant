@@ -12,7 +12,8 @@ namespace Adjutant.Core.Providers;
 public class M365AuthenticationService : IM365AuthenticationService
 {
     private readonly ILogger<M365AuthenticationService> _logger;
-    private readonly ConcurrentDictionary<string, IPublicClientApplication> _apps = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, (IPublicClientApplication App, MsalCacheHelper Cache)> _apps =
+        new(StringComparer.OrdinalIgnoreCase);
 
     public M365AuthenticationService(ILogger<M365AuthenticationService> logger, IAccountRegistry? accountRegistry = null)
     {
@@ -23,7 +24,15 @@ public class M365AuthenticationService : IM365AuthenticationService
     }
 
     /// <inheritdoc/>
-    public void ForgetAccount(string accountId) => _apps.TryRemove(accountId, out _);
+    public void ForgetAccount(string accountId)
+    {
+        if (!_apps.TryRemove(accountId, out var entry))
+            return;
+
+        // A call that already holds this client keeps it. Unregistering its cache stops that call
+        // from writing tokens back to the store after the store is cleared.
+        entry.Cache.UnregisterCache(entry.App.UserTokenCache);
+    }
 
     /// <inheritdoc/>
     public async Task<string> AuthenticateInteractiveAsync(
@@ -137,15 +146,15 @@ public class M365AuthenticationService : IM365AuthenticationService
     /// <summary>
     /// Get or create an IPublicClientApplication for a specific account
     /// </summary>
-    private async Task<IPublicClientApplication> GetOrCreateAppAsync(
+    internal async Task<IPublicClientApplication> GetOrCreateAppAsync(
         string tenantId,
         string clientId,
         string accountId)
     {
         // Use account ID as cache key
-        if (_apps.TryGetValue(accountId, out var existingApp))
+        if (_apps.TryGetValue(accountId, out var existing))
         {
-            return existingApp;
+            return existing.App;
         }
 
         // Build MSAL application
@@ -166,7 +175,7 @@ public class M365AuthenticationService : IM365AuthenticationService
         _logger.LogDebug("Initialized MSAL app for account {AccountId} with cache file {CacheFile}",
             accountId, storageProperties.CacheFileName);
 
-        _apps[accountId] = app;
+        _apps[accountId] = (app, cacheHelper);
         return app;
     }
 }

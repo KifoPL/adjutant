@@ -8,13 +8,13 @@ namespace Adjutant.HttpServer.Admin;
 /// Manages device code authentication flows for headless/containerized environments.
 /// Tracks pending authentication requests and their status.
 /// </summary>
-public class DeviceCodeAuthManager
+public class DeviceCodeAuthManager : IPendingSignInCanceller
 {
     private readonly IM365AuthenticationService _m365Auth;
     private readonly IGoogleAuthenticationService _googleAuth;
     private readonly IAccountRegistry _accountRegistry;
     private readonly ILogger<DeviceCodeAuthManager> _logger;
-    private readonly ConcurrentDictionary<string, AuthFlowState> _pendingFlows = new();
+    private readonly ConcurrentDictionary<string, AuthFlowState> _pendingFlows = new(StringComparer.OrdinalIgnoreCase);
 
     public DeviceCodeAuthManager(
         IM365AuthenticationService m365Auth,
@@ -88,6 +88,9 @@ public class DeviceCodeAuthManager
             Message = "No authentication flow found for this account."
         };
     }
+
+    /// <inheritdoc/>
+    public void CancelPendingSignIns(string accountId) => CancelFlow(accountId);
 
     /// <summary>
     /// Cancel a pending device code authentication flow.

@@ -73,7 +73,7 @@ public class ReauthenticateAccountCommand : AsyncCommand<ReauthenticateAccountCo
             var accounts = accountsElement.Deserialize<List<Dictionary<string, JsonElement>>>();
             var account = accounts?.FirstOrDefault(a =>
                 (a.TryGetValue("Id", out var idElem) || a.TryGetValue("id", out idElem)) &&
-                idElem.GetString() == settings.AccountId);
+                AccountConfigJson.AsString(idElem) == settings.AccountId);
 
             if (account == null)
             {
@@ -86,7 +86,7 @@ public class ReauthenticateAccountCommand : AsyncCommand<ReauthenticateAccountCo
                     {
                         if (acc.TryGetValue("id", out var id) || acc.TryGetValue("Id", out id))
                         {
-                            AnsiConsole.MarkupLine($"  - {id.GetString()}");
+                            AnsiConsole.MarkupLine($"  - {AccountConfigJson.AsString(id)}");
                         }
                     }
                 }
@@ -96,11 +96,11 @@ public class ReauthenticateAccountCommand : AsyncCommand<ReauthenticateAccountCo
             // Get account details - support both PascalCase and camelCase
             string? provider = null;
             if (account.TryGetValue("Provider", out var provElem) || account.TryGetValue("provider", out provElem))
-                provider = provElem.GetString();
+                provider = AccountConfigJson.AsString(provElem);
 
             string? displayName = null;
             if (account.TryGetValue("DisplayName", out var nameElem) || account.TryGetValue("displayName", out nameElem))
-                displayName = nameElem.GetString();
+                displayName = AccountConfigJson.AsString(nameElem);
 
             // Get provider config - try both PascalCase and camelCase
             if (!account.TryGetValue("ProviderConfig", out var providerConfigElem) &&
@@ -111,7 +111,7 @@ public class ReauthenticateAccountCommand : AsyncCommand<ReauthenticateAccountCo
             }
 
             var providerConfig = new Dictionary<string, string>(
-                providerConfigElem.Deserialize<Dictionary<string, string>>() ?? new(),
+                AccountConfigJson.ReadProviderConfig(providerConfigElem),
                 StringComparer.OrdinalIgnoreCase);
 
             // For a OneDrive JSON account, reauthenticate the lender when it can be used.
@@ -122,7 +122,7 @@ public class ReauthenticateAccountCommand : AsyncCommand<ReauthenticateAccountCo
                 {
                     var refAccount = accounts?.FirstOrDefault(a =>
                         (a.TryGetValue("Id", out var idElem) || a.TryGetValue("id", out idElem)) &&
-                        string.Equals(idElem.GetString(), authAcctId, StringComparison.OrdinalIgnoreCase));
+                        string.Equals(AccountConfigJson.AsString(idElem), authAcctId, StringComparison.OrdinalIgnoreCase));
                     var lender = refAccount is null ? null : AccountConfigurationEntry.Read(refAccount);
 
                     var problem = CredentialDelegation.CheckLender(borrower, authAcctId, lender);

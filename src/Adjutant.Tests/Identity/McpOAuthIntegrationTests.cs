@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Web;
 using Adjutant.Core.Models;
 using Adjutant.Core.Security;
+using Adjutant.HttpServer.BlazorAdmin;
 using Adjutant.HttpServer.Identity;
 using Adjutant.HttpServer.Security;
 using Microsoft.Extensions.DependencyInjection;
@@ -525,6 +526,33 @@ public sealed class McpOAuthIntegrationTests
         Assert.AreEqual(HttpStatusCode.BadRequest, (await RefreshAsync(first.RefreshToken!)).StatusCode);
         await AssertAccountListAsync(secondClient, "other", "shared");
         Assert.AreEqual(HttpStatusCode.OK, (await RefreshAsync(second.RefreshToken!)).StatusCode);
+    }
+
+    [TestMethod]
+    public async Task An_instance_admin_can_disconnect_an_app_for_all_users()
+    {
+        ConfigureOwnedAccounts();
+        var first = await ConnectAndGetTokensAsync();
+        var second = await ConnectAndGetTokensAsync(owner: OtherOwner);
+        var connected = _app.Services.GetRequiredService<ConnectedApps>();
+        var app = (await connected.ListAsync(subject: null)).Single();
+        CollectionAssert.AreEquivalent(new[] { AdjutantApp.Owner, OtherOwner }, app.ApprovedBy.ToArray());
+
+        // Only a session signed in with the admin token is offered the action.
+        var owner = _app.CreateBrowser();
+        await owner.Http.GetAsync($"{AdjutantApp.TestSignInPath}?email={Uri.EscapeDataString(AdjutantApp.Owner)}&returnUrl=/admin/ui/access");
+        StringAssert.DoesNotMatch(await owner.Http.GetStringAsync("/admin/ui/access"), new System.Text.RegularExpressions.Regex("for all users"));
+        var admin = _app.CreateBrowser();
+        await admin.Http.GetAsync($"{AdjutantApp.TestSignInPath}?provider={AdminSessionPolicy.TokenProvider}&returnUrl=/admin/ui/access");
+        StringAssert.Contains(await admin.Http.GetStringAsync("/admin/ui/access"), "Disconnect for all users");
+
+        Assert.IsTrue(await connected.DisconnectForAllUsersAsync(app.ApplicationId));
+
+        Assert.IsEmpty(await connected.ListAsync(subject: null));
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await PostToolsListAsync("Bearer " + first.AccessToken)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await PostToolsListAsync("Bearer " + second.AccessToken)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.BadRequest, (await RefreshAsync(second.RefreshToken!)).StatusCode);
+        Assert.IsFalse(await connected.DisconnectForAllUsersAsync("no-such-app"));
     }
 
     [TestMethod]

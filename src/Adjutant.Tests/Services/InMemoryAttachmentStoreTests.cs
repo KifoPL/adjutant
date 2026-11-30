@@ -158,6 +158,27 @@ public class InMemoryAttachmentStoreTests
     }
 
     [TestMethod]
+    public void TryPut_TellsTheOwnerQuotaApartFromAFullCacheAndAnOversizedFile()
+    {
+        var caller = new TestCallerContext { Current = new("owner@example.com", "key-1", []) };
+        var store = CreateStore(
+            new AttachmentStoreOptions { MaxBytesPerAttachment = 10, MaxBytesPerOwner = 10, MaxTotalBytes = 15 },
+            callerContext: caller);
+
+        Assert.AreEqual(AttachmentPutResult.TooLarge, store.TryPut("huge", null, new byte[11], out var stored));
+        Assert.IsNull(stored);
+        Assert.AreEqual(AttachmentPutResult.Stored, store.TryPut("first", null, new byte[8], out stored));
+        Assert.IsNotNull(stored);
+        Assert.AreEqual(AttachmentPutResult.OwnerQuotaFull, store.TryPut("over quota", null, new byte[3], out stored));
+        Assert.IsNull(stored);
+
+        // Another owner has quota left, but the server-wide cache does not.
+        caller.Current = new("other@example.com", "key-2", []);
+        Assert.AreEqual(AttachmentPutResult.CacheFull, store.TryPut("server full", null, new byte[8], out stored));
+        Assert.IsNull(stored);
+    }
+
+    [TestMethod]
     public void TryRead_ExpiredEntry_ReturnsNullAndEvicts()
     {
         var time = new FakeTimeProvider(DateTimeOffset.UtcNow);

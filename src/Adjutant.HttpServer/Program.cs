@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using Adjutant.Auth;
 using Adjutant.Core.Configuration;
 using Adjutant.Core.Security;
+using Adjutant.Core.Services;
 using Adjutant.HttpServer.Admin;
 using Adjutant.HttpServer.BlazorAdmin;
 using Adjutant.HttpServer.Endpoints;
@@ -131,6 +132,9 @@ public class Program
         builder.Services.AddSingleton<IAccountConfigurationService, AccountConfigurationService>();
         builder.Services.AddSingleton<DeviceCodeAuthManager>();
         builder.Services.AddSingleton<GoogleOAuthManager>();
+        // Cancelled before an account's credentials are cleared (AccountConfigurationService).
+        builder.Services.AddSingleton<IPendingSignInCanceller>(sp => sp.GetRequiredService<DeviceCodeAuthManager>());
+        builder.Services.AddSingleton<IPendingSignInCanceller>(sp => sp.GetRequiredService<GoogleOAuthManager>());
 
         // API keys guarding the MCP + attachment endpoints. Registered explicitly (rather than
         // relying on constructor defaults) so the optional path/bootstrap arguments stay

@@ -166,6 +166,58 @@ public class AccountConfigurationServiceTests
     }
 
     [TestMethod]
+    public async Task RemovingAnOwnedAccountSucceedsWhenItsCredentialsCannotBeDeleted()
+    {
+        var service = CreateService();
+        await service.AddAccountAsync(TestData.CreateAccount(id: "owned", owner: "owner@example.com"));
+        // A directory where the token cache file should be cannot be deleted as a file.
+        var cache = ConfigurationPaths.GetMsalCachePath("owned");
+        Directory.CreateDirectory(cache);
+
+        await service.RemoveAccountAsync("owned");
+
+        Assert.IsNull(await service.GetAccountFromConfigAsync("owned"));
+        // The leftover still blocks another owner from taking the ID.
+        Assert.IsTrue(Directory.Exists(cache));
+    }
+
+    [TestMethod]
+    public async Task ClearingAndRemovingStopSignInsAndTheInMemoryClientBeforeDeletingTokens()
+    {
+        var steps = new List<string>();
+        var cache = ConfigurationPaths.GetMsalCachePath("owned");
+        var authExp = new IM365AuthenticationServiceCreateExpectations();
+        authExp.Setups.ForgetAccount("work").Callback(_ => steps.Add($"forget, cache present: {File.Exists(ConfigurationPaths.GetMsalCachePath("work"))}"));
+        authExp.Setups.ForgetAccount("owned").Callback(_ => steps.Add($"forget, cache present: {File.Exists(cache)}"));
+        var canceller = new RecordingCanceller(id => steps.Add($"cancel {id}, cache present: {File.Exists(ConfigurationPaths.GetMsalCachePath(id))}"));
+        var service = new AccountConfigurationService(
+            NullLogger<AccountConfigurationService>.Instance, authExp.Instance(), [canceller]);
+
+        await File.WriteAllTextAsync(ConfigurationPaths.GetMsalCachePath("work"), "tokens");
+        await service.ClearCredentialsAsync("work", "microsoft365");
+
+        await service.AddAccountAsync(TestData.CreateAccount(id: "owned", owner: "owner@example.com"));
+        await File.WriteAllTextAsync(cache, "tokens");
+        await service.RemoveAccountAsync("owned");
+
+        CollectionAssert.AreEqual(new[]
+        {
+            "cancel work, cache present: True",
+            "forget, cache present: True",
+            "cancel owned, cache present: True",
+            "forget, cache present: True"
+        }, steps);
+        Assert.IsFalse(File.Exists(ConfigurationPaths.GetMsalCachePath("work")));
+        Assert.IsFalse(File.Exists(cache));
+        authExp.Verify();
+    }
+
+    private sealed class RecordingCanceller(Action<string> onCancel) : IPendingSignInCanceller
+    {
+        public void CancelPendingSignIns(string accountId) => onCancel(accountId);
+    }
+
+    [TestMethod]
     public void MicrosoftTokensInThePlatformStoreCountAsCredentialsAndAreDeleted()
     {
         // Detection and deletion go through MSAL's own storage. Tests use its plain-file backend

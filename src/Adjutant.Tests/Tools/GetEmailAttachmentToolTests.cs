@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Adjutant.Core.Models;
+using Adjutant.Core.Security;
 using Adjutant.Core.Services;
 using Adjutant.Core.Tools;
 using Adjutant.Tests.Helpers;
@@ -48,6 +49,30 @@ public class GetEmailAttachmentToolTests
         regExp.Verify();
         factExp.Verify();
         provExp.Verify();
+    }
+
+    [TestMethod]
+    public async Task StashMode_OwnerQuotaFull_SaysTheCallersQuotaIsFull()
+    {
+        var account = TestData.CreateAccount(id: "acc-1", provider: "microsoft365", owner: "owner@example.com");
+        var (regExp, factExp, _) = WireProviderForFetch(
+            account, "msg-1", "graph-att-1",
+            new EmailAttachmentContent { Name = "report.pdf", ContentType = "application/pdf", Bytes = new byte[8] });
+        var store = new InMemoryAttachmentStore(
+            Options.Create(new AttachmentStoreOptions { MaxBytesPerOwner = 4 }),
+            NullLogger<InMemoryAttachmentStore>.Instance,
+            callerContext: new FixedCaller(new("owner@example.com", "key-1", [])));
+        var tool = new GetEmailAttachmentTool(regExp.Instance(), factExp.Instance(), store,
+            NullLogger<GetEmailAttachmentTool>.Instance);
+
+        var ex = await Assert.ThrowsExactlyAsync<McpException>(() => tool.GetEmailAttachment("acc-1", "msg-1", "graph-att-1"));
+
+        StringAssert.Contains(ex.Message, "your attachment quota is full");
+    }
+
+    private sealed class FixedCaller(McpCallerContext current) : IMcpCallerContextAccessor
+    {
+        public McpCallerContext Current { get; } = current;
     }
 
     [TestMethod]

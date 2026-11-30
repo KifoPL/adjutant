@@ -60,13 +60,31 @@ public sealed class McpApiKeyHandler : AuthenticationHandler<AuthenticationSchem
         if (presented is null)
             return Task.FromResult(AuthenticateResult.NoResult());
 
-        var key = _keyStore.Validate(presented);
-        if (key is null || (key.Owner is not null &&
-            !AdminEmailAllowList.IsAllowed(key.Owner, _adminAuth.CurrentValue.AllowedEmails)))
+        // The owner is checked inside Validate, so a refused key is not marked as used.
+        string? refusedKeyId = null;
+        var allowedEmails = _adminAuth.CurrentValue.AllowedEmails;
+        var key = _keyStore.Validate(presented, candidate =>
         {
-            Logger.LogWarning(
-                "Rejected MCP request with an invalid API key. Path={Path} RemoteIp={RemoteIp}",
-                Request.Path, Context.Connection.RemoteIpAddress);
+            if (candidate.Owner is null || AdminEmailAllowList.IsAllowed(candidate.Owner, allowedEmails))
+                return true;
+            refusedKeyId = candidate.Id;
+            return false;
+        });
+        if (key is null)
+        {
+            if (refusedKeyId is not null)
+            {
+                // The owner's email is personal data; the key ID identifies the key.
+                Logger.LogWarning(
+                    "Rejected MCP request with API key {KeyId}: the key owner is no longer allowed. Path={Path} RemoteIp={RemoteIp}",
+                    refusedKeyId, Request.Path, Context.Connection.RemoteIpAddress);
+            }
+            else
+            {
+                Logger.LogWarning(
+                    "Rejected MCP request with an invalid API key. Path={Path} RemoteIp={RemoteIp}",
+                    Request.Path, Context.Connection.RemoteIpAddress);
+            }
             return Task.FromResult(AuthenticateResult.Fail("Invalid API key."));
         }
 

@@ -82,7 +82,7 @@ the ASP.NET Core default providers are not present. Unprefixed variables such as
 
 A few settings are read directly with `Environment.GetEnvironmentVariable` rather than through
 the configuration system, and so are named exactly as written: `ADJUTANT_CONFIG`,
-`ADJUTANT_MCP_KEY`, and `ADJUTANT_ADMIN_TOKEN`.
+`ADJUTANT_MCP_KEY`, `ADJUTANT_MCP_KEY_OWNER`, and `ADJUTANT_ADMIN_TOKEN`.
 
 ## Complete Configuration Example
 
@@ -769,8 +769,10 @@ your own machine only need to reach it from there.
 **Connected apps**: **MCP Access** in the admin console lists every app that can still reach the
 server through OAuth: its name (marked verified when it comes from a client ID metadata document,
 with the publishing host), where it redirects, who approved it, when, and when it last renewed its
-access (about hourly while in use). **Disconnect** revokes the app's approvals and tokens; its
-next request fails, and using it again means connecting and approving it again. An app that stops
+access (about hourly while in use). **Disconnect** revokes your approvals and tokens for the app;
+its next request with them fails, and using it again means connecting and approving it again.
+People who connected the same app keep their access. A session signed in with the admin token
+sees every user's apps, and its **Disconnect for all users** revokes the app for everyone. An app that stops
 refreshing drops off the list once its 14-day refresh token runs out.
 
 **Settings**:

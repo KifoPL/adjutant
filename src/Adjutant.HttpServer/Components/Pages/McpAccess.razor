@@ -298,7 +298,7 @@
                                 {
                                     <button class="btn btn-sm btn-outline-danger"
                                             @onclick="() => _confirmDisconnect = app.ApplicationId" disabled="@_busy">
-                                        Disconnect
+                                        @(IsInstanceAdmin ? "Disconnect for all users" : "Disconnect")
                                     </button>
                                 }
                             </td>
@@ -307,9 +307,22 @@
                 </tbody>
             </table>
             <p class="form-text mb-0">
-                Disconnect stops the app at once; to use it again, connect it again from the app
-                and approve it. "Last active" is when the app last renewed its access, about once
-                an hour while it's in use.
+                @if (IsInstanceAdmin)
+                {
+                    <text>
+                        You are signed in with the admin token, so this list shows the apps of every user.
+                        Disconnect for all users revokes every approval and token the app holds, for example
+                        when an app is compromised. Each user must connect it again and approve it.
+                    </text>
+                }
+                else
+                {
+                    <text>
+                        Disconnect stops the app for you at once; other people who connected the same app
+                        keep their access. To use it again, connect it again from the app and approve it.
+                    </text>
+                }
+                "Last active" is when the app last renewed its access, about once an hour while it's in use.
             </p>
         }
     </div>
@@ -332,6 +345,12 @@
     private List<McpApiKey> _keys = [];
     private string? _owner;
     private string AppSubject => _owner ?? AuthorizationEndpoint.AdminTokenSubject;
+
+    /// <summary>
+    /// A session signed in with the admin token (no owner) is the instance admin: it sees every
+    /// user's apps and disconnects an app for all of them.
+    /// </summary>
+    private bool IsInstanceAdmin => _owner is null;
     private List<ConnectedApp>? _apps;
     private string _newLabel = "";
     private int _newLifetimeDays = 90;
@@ -429,7 +448,7 @@
     {
         try
         {
-            _apps = [.. await ConnectedApps.ListAsync(AppSubject)];
+            _apps = [.. await ConnectedApps.ListAsync(IsInstanceAdmin ? null : AppSubject)];
         }
         catch (Exception ex)
         {
@@ -502,7 +521,10 @@
         _error = null;
         try
         {
-            if (!await ConnectedApps.DisconnectAsync(app.ApplicationId, AppSubject))
+            var disconnected = IsInstanceAdmin
+                ? await ConnectedApps.DisconnectForAllUsersAsync(app.ApplicationId)
+                : await ConnectedApps.DisconnectAsync(app.ApplicationId, AppSubject);
+            if (!disconnected)
                 _error = $"{app.Name} is no longer connected.";
             _confirmDisconnect = null;
             await ReloadAppsAsync();

@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Options;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -45,6 +46,26 @@ public class McpAttachmentScopeTests
             new AccountInfo { Id = "excluded", DisplayName = "Now owned", Provider = "imap", Owner = AdjutantApp.Owner }
         ]));
         Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync($"/attachments/{excluded.Id}")).StatusCode);
+    }
+
+    [TestMethod]
+    public async Task An_upload_over_the_owners_quota_reports_the_quota_not_a_full_server()
+    {
+        await using var app = new AdjutantApp(AdjutantApp.DefaultSettings(allowedEmails: [AdjutantApp.Owner]));
+        // The store shares this options instance, so a small quota applies to the next upload.
+        app.Services.GetRequiredService<IOptions<AttachmentStoreOptions>>().Value.MaxBytesPerOwner = 4;
+        var (_, ownerKey) = app.Services.GetRequiredService<IMcpKeyStore>().Create("owner", owner: AdjutantApp.Owner);
+        using var client = app.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", ownerKey);
+        using var upload = new MultipartFormDataContent
+        {
+            { new StringContent("more than four bytes"), "file", "test.txt" }
+        };
+
+        using var response = await client.PostAsync("/attachments", upload);
+
+        Assert.AreEqual(HttpStatusCode.TooManyRequests, response.StatusCode);
+        StringAssert.Contains(await response.Content.ReadAsStringAsync(), "Your attachment quota is full");
     }
 
     [TestMethod]
