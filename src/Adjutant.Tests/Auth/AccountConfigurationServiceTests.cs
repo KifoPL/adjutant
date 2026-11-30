@@ -2,8 +2,10 @@ using System.Text.Json;
 using Adjutant.Auth;
 using Adjutant.Core.Configuration;
 using Adjutant.Core.Models;
+using Adjutant.Core.Providers;
 using Adjutant.Tests.Helpers;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Identity.Client.Extensions.Msal;
 
 namespace Adjutant.Tests.Auth;
 
@@ -131,6 +133,31 @@ public class AccountConfigurationServiceTests
         Assert.IsFalse(File.Exists(cache));
         Assert.IsFalse(Directory.Exists(google));
         Assert.IsNull(await service.GetAccountFromConfigAsync(account.Id));
+    }
+
+    [TestMethod]
+    public void MicrosoftTokensInThePlatformStoreCountAsCredentialsAndAreDeleted()
+    {
+        // Detection and deletion go through MSAL's own storage. Tests use its plain-file backend
+        // (see TestAssemblySetup), so this never touches the macOS Keychain.
+        var accountId = "platform-" + Guid.NewGuid().ToString("N");
+        var storage = Storage.Create(M365TokenCacheStorage.CreateProperties(accountId));
+        Assert.IsFalse(ConfigurationPaths.HasAccountCredentials(accountId));
+
+        storage.WriteData("{}"u8.ToArray());
+        try
+        {
+            Assert.IsTrue(ConfigurationPaths.HasAccountCredentials(accountId));
+
+            ConfigurationPaths.DeleteAccountCredentialFiles(accountId);
+
+            Assert.IsFalse(ConfigurationPaths.HasAccountCredentials(accountId));
+            Assert.AreEqual(0, storage.ReadData().Length);
+        }
+        finally
+        {
+            storage.Clear(ignoreExceptions: true);
+        }
     }
 
     [TestMethod]

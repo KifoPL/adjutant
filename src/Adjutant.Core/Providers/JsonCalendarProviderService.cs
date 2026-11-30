@@ -38,9 +38,9 @@ public class JsonCalendarProviderService : IJsonCalendarProviderService
     private readonly IAccountRegistry _accountRegistry;
     private readonly IM365AuthenticationService _authService;
     private readonly IHttpClientFactory _httpClientFactory;
-    private readonly ConcurrentDictionary<string, CachedJsonData> _cache = new();
-    private readonly ConcurrentDictionary<string, CachedContactsData> _contactsCache = new();
-    private readonly ConcurrentDictionary<string, CachedEmailsData> _emailsCache = new();
+    private readonly ConcurrentDictionary<string, CachedJsonData> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, CachedContactsData> _contactsCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, CachedEmailsData> _emailsCache = new(StringComparer.OrdinalIgnoreCase);
 
     private const string DefaultCalendarId = "json-calendar";
     private const int DefaultCacheTtlMinutes = 15;
@@ -62,6 +62,15 @@ public class JsonCalendarProviderService : IJsonCalendarProviderService
         _accountRegistry = accountRegistry;
         _authService = authService;
         _httpClientFactory = httpClientFactory;
+        accountRegistry.OnAccountChanged(Invalidate);
+    }
+
+    /// <summary>Drops the cached files of an account that was removed or reconfigured.</summary>
+    internal void Invalidate(string accountId)
+    {
+        _cache.TryRemove(accountId, out _);
+        _contactsCache.TryRemove(accountId, out _);
+        _emailsCache.TryRemove(accountId, out _);
     }
 
     #region JSON Data Loading & Caching
@@ -72,12 +81,12 @@ public class JsonCalendarProviderService : IJsonCalendarProviderService
         if (account == null)
             throw new ProviderOperationException($"Account '{accountId}' not found in registry.");
 
-        await EnsureLenderUsableAsync(account);
+        var lender = await EnsureLenderUsableAsync(account);
 
         var cacheTtl = GetCacheTtl(account);
 
         // Check cache
-        if (_cache.TryGetValue(accountId, out var cached) &&
+        if (_cache.TryGetValue(accountId, out var cached) && cached.IsFor(account, lender) &&
             DateTime.UtcNow - cached.FetchedAt < TimeSpan.FromMinutes(cacheTtl))
         {
             _logger.LogDebug("Using cached JSON data for {AccountId}", accountId);
@@ -92,7 +101,7 @@ public class JsonCalendarProviderService : IJsonCalendarProviderService
             var entries = JsonSerializer.Deserialize<List<JsonCalendarEntry>>(jsonContent, JsonOptions)
                 ?? throw new ProviderOperationException($"JSON calendar file for '{accountId}' deserialized to null. Check that the file contains a JSON array.");
 
-            var newCached = new CachedJsonData(entries, DateTime.UtcNow);
+            var newCached = new CachedJsonData(entries, DateTime.UtcNow, account, lender);
             _cache[accountId] = newCached;
 
             _logger.LogInformation("Loaded and cached JSON calendar data for {AccountId} ({EventCount} events)",
@@ -103,7 +112,7 @@ public class JsonCalendarProviderService : IJsonCalendarProviderService
         catch (Exception ex)
         {
             // Fall back to stale cache if available
-            if (_cache.TryGetValue(accountId, out var stale))
+            if (_cache.TryGetValue(accountId, out var stale) && stale.IsFor(account, lender))
             {
                 _logger.LogWarning(ex, "Failed to load JSON data for {AccountId}, using stale cache from {FetchedAt}",
                     accountId, stale.FetchedAt);
@@ -121,7 +130,7 @@ public class JsonCalendarProviderService : IJsonCalendarProviderService
     /// is missing or disabled). Runs before the cache, so data fetched with the lender's token
     /// before it was disabled is not served afterwards, fresh or as a stale fallback.
     /// </summary>
-    private Task EnsureLenderUsableAsync(AccountInfo account) =>
+    private Task<AccountInfo?> EnsureLenderUsableAsync(AccountInfo account) =>
         CredentialDelegation.ResolveLenderAsync(_accountRegistry, account);
 
     private async Task<string> LoadJsonContentAsync(AccountInfo account, CancellationToken cancellationToken)
@@ -333,11 +342,11 @@ public class JsonCalendarProviderService : IJsonCalendarProviderService
         if (account == null)
             return [];
 
-        await EnsureLenderUsableAsync(account);
+        var lender = await EnsureLenderUsableAsync(account);
 
         var cacheTtl = GetCacheTtl(account);
 
-        if (_emailsCache.TryGetValue(accountId, out var cached) &&
+        if (_emailsCache.TryGetValue(accountId, out var cached) && cached.IsFor(account, lender) &&
             DateTime.UtcNow - cached.FetchedAt < TimeSpan.FromMinutes(cacheTtl))
         {
             _logger.LogDebug("Using cached email data for {AccountId}", accountId);
@@ -353,13 +362,13 @@ public class JsonCalendarProviderService : IJsonCalendarProviderService
                 return [];
 
             var entries = JsonFileHelper.DeserializeWithValueWrapper<JsonEmailEntry>(content, JsonOptions);
-            _emailsCache[accountId] = new CachedEmailsData(entries, DateTime.UtcNow);
+            _emailsCache[accountId] = new CachedEmailsData(entries, DateTime.UtcNow, account, lender);
             _logger.LogInformation("Loaded and cached emails for {AccountId} ({Count} messages)", accountId, entries.Count);
             return entries;
         }
         catch (Exception ex)
         {
-            if (_emailsCache.TryGetValue(accountId, out var stale))
+            if (_emailsCache.TryGetValue(accountId, out var stale) && stale.IsFor(account, lender))
             {
                 _logger.LogWarning(ex, "Failed to load emails for {AccountId}, using stale cache", accountId);
                 return stale.Entries;
@@ -522,11 +531,11 @@ public class JsonCalendarProviderService : IJsonCalendarProviderService
         if (account == null)
             return [];
 
-        await EnsureLenderUsableAsync(account);
+        var lender = await EnsureLenderUsableAsync(account);
 
         var cacheTtl = GetCacheTtl(account);
 
-        if (_contactsCache.TryGetValue(accountId, out var cached) &&
+        if (_contactsCache.TryGetValue(accountId, out var cached) && cached.IsFor(account, lender) &&
             DateTime.UtcNow - cached.FetchedAt < TimeSpan.FromMinutes(cacheTtl))
         {
             _logger.LogDebug("Using cached contacts data for {AccountId}", accountId);
@@ -542,13 +551,13 @@ public class JsonCalendarProviderService : IJsonCalendarProviderService
                 return [];
 
             var entries = JsonFileHelper.DeserializeWithValueWrapper<JsonContactEntry>(content, JsonOptions);
-            _contactsCache[accountId] = new CachedContactsData(entries, DateTime.UtcNow);
+            _contactsCache[accountId] = new CachedContactsData(entries, DateTime.UtcNow, account, lender);
             _logger.LogInformation("Loaded and cached contacts for {AccountId} ({Count} contacts)", accountId, entries.Count);
             return entries;
         }
         catch (Exception ex)
         {
-            if (_contactsCache.TryGetValue(accountId, out var stale))
+            if (_contactsCache.TryGetValue(accountId, out var stale) && stale.IsFor(account, lender))
             {
                 _logger.LogWarning(ex, "Failed to load contacts for {AccountId}, using stale cache", accountId);
                 return stale.Entries;
@@ -934,9 +943,23 @@ public class JsonCalendarProviderService : IJsonCalendarProviderService
         return null;
     }
 
-    private sealed record CachedJsonData(List<JsonCalendarEntry> Entries, DateTime FetchedAt);
-    private sealed record CachedContactsData(List<JsonContactEntry> Entries, DateTime FetchedAt);
-    private sealed record CachedEmailsData(List<JsonEmailEntry> Entries, DateTime FetchedAt);
+    /// <summary>
+    /// A file loaded for <see cref="Account"/>, with the credentials of <see cref="Lender"/> when it
+    /// borrows them. The entry serves only the same account with the same lender.
+    /// </summary>
+    private abstract record CachedFile(DateTime FetchedAt, AccountInfo Account, AccountInfo? Lender)
+    {
+        public bool IsFor(AccountInfo account, AccountInfo? lender) =>
+            Account.HasSameConnection(account) &&
+            (Lender is null ? lender is null : Lender.HasSameConnection(lender));
+    }
+
+    private sealed record CachedJsonData(List<JsonCalendarEntry> Entries, DateTime FetchedAt, AccountInfo Account, AccountInfo? Lender)
+        : CachedFile(FetchedAt, Account, Lender);
+    private sealed record CachedContactsData(List<JsonContactEntry> Entries, DateTime FetchedAt, AccountInfo Account, AccountInfo? Lender)
+        : CachedFile(FetchedAt, Account, Lender);
+    private sealed record CachedEmailsData(List<JsonEmailEntry> Entries, DateTime FetchedAt, AccountInfo Account, AccountInfo? Lender)
+        : CachedFile(FetchedAt, Account, Lender);
 }
 
 /// <summary>

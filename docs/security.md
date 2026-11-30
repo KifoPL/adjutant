@@ -130,8 +130,11 @@ Before adding more people to the allow-list, assign each private account an `Own
 `Adjutant:Accounts` in `appsettings.json` and use an owned key or OAuth grant for its owner.
 Use the person's allow-listed sign-in email. Assign a OneDrive calendar and its lender to the
 same owner. When replacing an account with one for a different owner, use a new account ID and
-authenticate it again. Provider credential caches use the account ID. Account configuration and
-provider sign-in still use the instance admin console.
+authenticate it again. Provider credential caches use the account ID. Removing an owned account
+deletes its stored tokens, including the macOS Keychain entry for Microsoft accounts. When an
+account is removed, or its owner or provider settings change, the server closes its IMAP
+connection, drops its cached feeds, files and in-memory Microsoft tokens, and cancels its
+pending sign-in. Account configuration and provider sign-in still use the instance admin console.
 
 Files in the attachment cache belong to the caller who uploaded or fetched them. A fetched file
 also requires current access to its source account. Owned attachments have a 50 MiB limit per user

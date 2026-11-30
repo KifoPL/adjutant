@@ -1,3 +1,5 @@
+using Adjutant.Core.Providers;
+
 namespace Adjutant.Core.Configuration;
 
 /// <summary>
@@ -101,15 +103,25 @@ public static class ConfigurationPaths
             accountId);
     }
 
-    /// <summary>Deletes the on-disk credential caches for an account ID.</summary>
+    /// <summary>
+    /// True when credentials for the account ID are still stored: the MSAL token cache (a file,
+    /// or the Keychain on macOS) or the Google token directory.
+    /// </summary>
+    public static bool HasAccountCredentials(string accountId)
+    {
+        ValidateAccountIdForPaths(accountId);
+        return File.Exists(GetMsalCachePath(accountId)) ||
+            Directory.Exists(GetGoogleCredentialsDirectory(accountId)) ||
+            M365TokenCacheStorage.HasData(accountId);
+    }
+
+    /// <summary>
+    /// Deletes the stored credentials for an account ID: the MSAL token cache in its platform
+    /// store (a file, or the Keychain on macOS) and the Google token directory.
+    /// </summary>
     public static void DeleteAccountCredentialFiles(string accountId)
     {
-        if (string.IsNullOrWhiteSpace(accountId) || accountId is "." or ".." ||
-            accountId.Contains('\\') || accountId.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
-            (OperatingSystem.IsWindows() && (accountId.EndsWith('.') || accountId.EndsWith(' '))))
-            throw new ArgumentException("An account ID must be a single valid file name.", nameof(accountId));
-
-        File.Delete(GetMsalCachePath(accountId));
+        DeleteMsalTokenCache(accountId);
         try
         {
             Directory.Delete(GetGoogleCredentialsDirectory(accountId), recursive: true);
@@ -118,6 +130,25 @@ public static class ConfigurationPaths
         {
             // The account has no Google credential cache.
         }
+    }
+
+    /// <summary>
+    /// Deletes the account's MSAL token cache from its platform store (a file, or the Keychain
+    /// on macOS) and the cache file.
+    /// </summary>
+    public static void DeleteMsalTokenCache(string accountId)
+    {
+        ValidateAccountIdForPaths(accountId);
+        M365TokenCacheStorage.Clear(accountId);
+        File.Delete(GetMsalCachePath(accountId));
+    }
+
+    private static void ValidateAccountIdForPaths(string accountId)
+    {
+        if (string.IsNullOrWhiteSpace(accountId) || accountId is "." or ".." ||
+            accountId.Contains('\\') || accountId.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+            (OperatingSystem.IsWindows() && (accountId.EndsWith('.') || accountId.EndsWith(' '))))
+            throw new ArgumentException("An account ID must be a single valid file name.", nameof(accountId));
     }
 
     /// <summary>

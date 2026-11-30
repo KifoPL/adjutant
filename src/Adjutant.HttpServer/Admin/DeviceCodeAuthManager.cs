@@ -26,6 +26,9 @@ public class DeviceCodeAuthManager
         _googleAuth = googleAuth;
         _accountRegistry = accountRegistry;
         _logger = logger;
+        // A sign-in started for a removed or reconfigured account must not store tokens for
+        // whatever account uses the ID next.
+        accountRegistry.OnAccountChanged(accountId => CancelFlow(accountId));
     }
 
     /// <summary>

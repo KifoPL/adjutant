@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Adjutant.Core.Services;
 using Microsoft.Identity.Client;
 using Microsoft.Identity.Client.Extensions.Msal;
@@ -11,12 +12,21 @@ namespace Adjutant.Core.Providers;
 public class M365AuthenticationService : IM365AuthenticationService
 {
     private readonly ILogger<M365AuthenticationService> _logger;
-    private readonly Dictionary<string, IPublicClientApplication> _apps = new();
+    private readonly ConcurrentDictionary<string, IPublicClientApplication> _apps = new(StringComparer.OrdinalIgnoreCase);
 
-    public M365AuthenticationService(ILogger<M365AuthenticationService> logger)
+    public M365AuthenticationService(ILogger<M365AuthenticationService> logger, IAccountRegistry? accountRegistry = null)
     {
         _logger = logger;
+        // The CLI has no account registry; there each command builds its client once.
+        accountRegistry?.OnAccountChanged(Invalidate);
     }
+
+    /// <summary>
+    /// Drops the MSAL client of an account that was removed or reconfigured, with the tokens it
+    /// holds in memory. The next call builds a client from the account's current settings and
+    /// its persisted token cache.
+    /// </summary>
+    internal void Invalidate(string accountId) => _apps.TryRemove(accountId, out _);
 
     /// <inheritdoc/>
     public async Task<string> AuthenticateInteractiveAsync(
@@ -141,13 +151,6 @@ public class M365AuthenticationService : IM365AuthenticationService
             return existingApp;
         }
 
-        // Create cache file name unique to this account
-        var cacheFileName = $"msal_cache_{accountId}.bin";
-        var cacheDirectory = Configuration.ConfigurationPaths.GetDataDirectory();
-
-        // Ensure directory exists
-        Directory.CreateDirectory(cacheDirectory);
-
         // Build MSAL application
         // Use the default redirect URI for desktop/native apps which works for both 
         // organizational (M365) and consumer (Outlook.com) accounts
@@ -157,32 +160,14 @@ public class M365AuthenticationService : IM365AuthenticationService
             .WithDefaultRedirectUri()
             .Build();
 
-        // Set up token cache persistence
-        var storagePropertiesBuilder = new StorageCreationPropertiesBuilder(
-            cacheFileName,
-            cacheDirectory);
-
-        // On Linux (containers), use plaintext file storage since there's
-        // no desktop keyring available in headless environments
-        if (OperatingSystem.IsLinux())
-        {
-            storagePropertiesBuilder.WithLinuxUnprotectedFile();
-        }
-        else if (OperatingSystem.IsMacOS())
-        {
-            storagePropertiesBuilder.WithMacKeyChain(
-                // Pre-rename name, kept so existing macOS keychain entries are found.
-                serviceName: "CalendarMcp.MsalCache",
-                accountName: cacheFileName);
-        }
-
-        var storageProperties = storagePropertiesBuilder.Build();
+        // Set up token cache persistence (file, or Keychain on macOS)
+        var storageProperties = M365TokenCacheStorage.CreateProperties(accountId);
 
         var cacheHelper = await MsalCacheHelper.CreateAsync(storageProperties);
         cacheHelper.RegisterCache(app.UserTokenCache);
 
         _logger.LogDebug("Initialized MSAL app for account {AccountId} with cache file {CacheFile}",
-            accountId, cacheFileName);
+            accountId, storageProperties.CacheFileName);
 
         _apps[accountId] = app;
         return app;

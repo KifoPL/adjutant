@@ -56,8 +56,7 @@ public sealed class AccountConfigurationService : IAccountConfigurationService
             // Check for duplicate
             if (FindAccountIndex(accountsArray, account.Id) >= 0)
                 throw new InvalidOperationException($"Account '{account.Id}' already exists.");
-            if (account.Owner is not null && (File.Exists(ConfigurationPaths.GetMsalCachePath(account.Id)) ||
-                Directory.Exists(ConfigurationPaths.GetGoogleCredentialsDirectory(account.Id))))
+            if (account.Owner is not null && ConfigurationPaths.HasAccountCredentials(account.Id))
                 throw new InvalidOperationException($"Account '{account.Id}' has cached credentials. Choose a new account ID.");
 
             accountsArray.Add(AccountInfoToNode(account));
@@ -393,18 +392,15 @@ public sealed class AccountConfigurationService : IAccountConfigurationService
 
     private void ClearMicrosoftCredentials(string accountId)
     {
-        var cachePath = ConfigurationPaths.GetMsalCachePath(accountId);
-        if (File.Exists(cachePath))
+        try
         {
-            try
-            {
-                File.Delete(cachePath);
-                _logger.LogInformation("Deleted MSAL token cache for account '{AccountId}'", accountId);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to delete MSAL token cache for account '{AccountId}'", accountId);
-            }
+            // Also clears the macOS Keychain entry, where MSAL keeps the tokens on that platform.
+            ConfigurationPaths.DeleteMsalTokenCache(accountId);
+            _logger.LogInformation("Cleared MSAL token cache for account '{AccountId}'", accountId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to delete MSAL token cache for account '{AccountId}'", accountId);
         }
     }
 

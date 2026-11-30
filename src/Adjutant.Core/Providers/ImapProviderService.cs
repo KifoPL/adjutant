@@ -54,7 +54,7 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
     // next AUTHENTICATE. Instead we keep one authenticated connection per account,
     // reuse it across calls, and dispose it gracefully. A per-account gate
     // serializes access because a single ImapClient can only run one command at a time.
-    private readonly ConcurrentDictionary<string, PooledImapConnection> _imapConnections = new();
+    private readonly ConcurrentDictionary<string, PooledImapConnection> _imapConnections = new(StringComparer.OrdinalIgnoreCase);
     private volatile bool _disposed;
 
     public ImapProviderService(
@@ -65,6 +65,41 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
         _accountRegistry = accountRegistry;
         _passwordProtector = passwordProtector;
         _logger = logger;
+        accountRegistry.OnAccountChanged(Invalidate);
+    }
+
+    /// <summary>
+    /// Closes the pooled connection of an account that was removed or reconfigured. A call that
+    /// holds the connection now finishes first; the next call opens a new connection.
+    /// </summary>
+    internal void Invalidate(string accountId)
+    {
+        if (_disposed || !_imapConnections.TryRemove(accountId, out var conn))
+            return;
+
+        conn.Retired = true;
+        _ = CloseRetiredAsync(conn);
+    }
+
+    private async Task CloseRetiredAsync(PooledImapConnection conn)
+    {
+        try
+        {
+            await conn.Gate.WaitAsync();
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+
+        try
+        {
+            await EvictClientAsync(conn);
+        }
+        finally
+        {
+            conn.Gate.Release();
+        }
     }
 
     // ── ID encoding ──────────────────────────────────────────────────
@@ -127,7 +162,7 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
                 $"Account '{accountId}' is missing username or password in providerConfig.");
 
         return new ImapAccountConfig(
-            AccountId: accountId,
+            AccountId: account.Id,
             ImapHost: imapHost,
             ImapPort: GetInt(pc, "imapPort", DefaultImapPort),
             SmtpHost: smtpHost,
@@ -232,6 +267,9 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
         }
         finally
         {
+            // The account was removed or changed during this call: do not keep its connection.
+            if (conn.Retired)
+                await EvictClientAsync(conn);
             conn.Gate.Release();
         }
     }
@@ -252,6 +290,14 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
         PooledImapConnection conn, ImapAccountConfig cfg, CancellationToken ct)
     {
         var existing = conn.Client;
+        if (existing is not null && conn.Config != cfg)
+        {
+            // The connection was opened with other settings or credentials (the account changed,
+            // or a new account took over its ID). Never let it serve the current configuration.
+            await EvictClientAsync(conn);
+            existing = null;
+        }
+
         if (existing is { IsConnected: true, IsAuthenticated: true })
         {
             try
@@ -273,6 +319,7 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
 
         var fresh = await OpenImapAsync(cfg, ct);
         conn.Client = fresh;
+        conn.Config = cfg;
         return (fresh, false);
     }
 
@@ -285,6 +332,7 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
     {
         var client = conn.Client;
         conn.Client = null;
+        conn.Config = null;
         if (client is null) return;
 
         try
@@ -312,6 +360,12 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
     {
         public SemaphoreSlim Gate { get; } = new(1, 1);
         public ImapClient? Client { get; set; }
+
+        /// <summary>The settings that <see cref="Client"/> was opened and authenticated with.</summary>
+        public ImapAccountConfig? Config { get; set; }
+
+        /// <summary>Set when the account was removed or changed; the connection is closed after use.</summary>
+        public volatile bool Retired;
     }
 
     // ── Email operations ─────────────────────────────────────────────

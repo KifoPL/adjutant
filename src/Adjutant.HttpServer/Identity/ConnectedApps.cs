@@ -107,8 +107,8 @@ internal sealed class ConnectedApps(IServiceScopeFactory scopes, TimeProvider ti
         await transaction.CommitAsync(cancellationToken);
 
         logger.LogInformation(
-            "Disconnected MCP client {ApplicationId} for user {Owner}: its approvals and tokens are revoked",
-            applicationId, subject);
+            "Disconnected MCP client {ApplicationId} for the signed-in user: its approvals and tokens are revoked",
+            applicationId);
         return true;
     }
 

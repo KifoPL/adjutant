@@ -36,8 +36,9 @@ internal sealed class HttpMcpCallerContextAccessor(
         _activeCaller.Value = caller ?? Anonymous;
         try
         {
-            logger.LogInformation("MCP tool {Tool} called by {UserId} with credential {CredentialId}",
-                request.Params?.Name, caller?.UserId ?? (caller is null ? "anonymous" : "API key"), caller?.CredentialId);
+            // The credential ID identifies the caller; the user ID is a sign-in email, so it is not logged.
+            logger.LogInformation("MCP tool {Tool} called with credential {CredentialId}",
+                request.Params?.Name, caller?.CredentialId ?? "anonymous");
             return await next(request, cancellationToken);
         }
         finally

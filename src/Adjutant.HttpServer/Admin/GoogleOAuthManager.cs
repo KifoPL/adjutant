@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Adjutant.Core.Configuration;
+using Adjutant.Core.Services;
 using Google.Apis.Auth.OAuth2;
 using Google.Apis.Auth.OAuth2.Flows;
 using Google.Apis.Auth.OAuth2.Requests;
@@ -20,9 +21,21 @@ public class GoogleOAuthManager
 
     private static readonly string[] Scopes = Adjutant.Core.Constants.GoogleScopes.Default;
 
-    public GoogleOAuthManager(ILogger<GoogleOAuthManager> logger)
+    public GoogleOAuthManager(ILogger<GoogleOAuthManager> logger, IAccountRegistry accountRegistry)
     {
         _logger = logger;
+        // A consent started for a removed or reconfigured account must not store tokens for
+        // whatever account uses the ID next.
+        accountRegistry.OnAccountChanged(DiscardPendingStates);
+    }
+
+    private void DiscardPendingStates(string accountId)
+    {
+        foreach (var (state, pending) in _pendingStates)
+        {
+            if (string.Equals(pending.AccountId, accountId, StringComparison.OrdinalIgnoreCase))
+                _pendingStates.TryRemove(state, out _);
+        }
     }
 
     /// <summary>

@@ -39,6 +39,18 @@ public sealed class DavProviderService : IDavProviderService
         _http = http;
         _discovery = discovery;
         _logger = logger;
+        accountRegistry.OnAccountChanged(Invalidate);
+    }
+
+    /// <summary>Forgets what was discovered about an account that was removed or reconfigured.</summary>
+    internal void Invalidate(string accountId)
+    {
+        _discovery.Invalidate(accountId);
+        foreach (var key in _addressbookFilterModes.Keys)
+        {
+            if (key.StartsWith(accountId + "|", StringComparison.OrdinalIgnoreCase))
+                _addressbookFilterModes.TryRemove(key, out _);
+        }
     }
 
     // ── Config ───────────────────────────────────────────────────────

@@ -137,7 +137,7 @@ public sealed class DavDiscovery
 
     public void Invalidate(string accountId)
     {
-        foreach (var key in _homeCache.Keys.Where(k => k.AccountId == accountId))
+        foreach (var key in _homeCache.Keys.Where(k => string.Equals(k.AccountId, accountId, StringComparison.OrdinalIgnoreCase)))
             _homeCache.TryRemove(key, out _);
     }
 }

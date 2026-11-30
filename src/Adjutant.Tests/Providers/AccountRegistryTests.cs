@@ -127,6 +127,37 @@ public class AccountRegistryTests
     }
 
     [TestMethod]
+    public void Reload_ReportsRemovedAndReconfiguredAccounts()
+    {
+        AccountInfo Account(string id, string owner = "alice@example.com", string displayName = "Account",
+            string url = "https://example.com/a.ics") =>
+            TestData.CreateAccount(id: id, provider: "ics", owner: owner, displayName: displayName,
+                providerConfig: new() { ["icsUrl"] = url });
+
+        var monitor = new TestOptionsMonitor<AdjutantConfiguration>(new AdjutantConfiguration
+        {
+            Accounts = [Account("kept"), Account("renamed"), Account("removed"), Account("reowned"), Account("moved")]
+        });
+        using var registry = new AccountRegistry(monitor, NullLogger<AccountRegistry>.Instance);
+        var changed = new List<string>();
+        registry.AccountChanged += changed.Add;
+
+        monitor.Set(new AdjutantConfiguration
+        {
+            Accounts =
+            [
+                Account("kept"),
+                Account("renamed", displayName: "New name"),
+                Account("REOWNED", owner: "bob@example.com"),
+                Account("moved", url: "https://example.com/b.ics"),
+                Account("added")
+            ]
+        });
+
+        CollectionAssert.AreEquivalent(new[] { "removed", "reowned", "moved" }, changed);
+    }
+
+    [TestMethod]
     public async Task GetAllAccountsAsync_Empty_ReturnsEmpty()
     {
         using var registry = CreateRegistry();

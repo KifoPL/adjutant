@@ -62,6 +62,23 @@ public class AccountInfo
 
     private Dictionary<string, string> _providerConfig = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// True when <paramref name="other"/> has the same ID, owner, organization, provider and
+    /// provider settings. Providers reuse a cached connection or cached data only for an account
+    /// that is the same in this way, so a new account that reuses a removed account's ID never
+    /// gets the removed account's state.
+    /// </summary>
+    public bool HasSameConnection(AccountInfo? other) =>
+        other is not null &&
+        string.Equals(Id, other.Id, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(Owner, other.Owner, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(OrganizationId, other.OrganizationId, StringComparison.Ordinal) &&
+        string.Equals(Provider, other.Provider, StringComparison.OrdinalIgnoreCase) &&
+        ProviderConfig.Count == other.ProviderConfig.Count &&
+        ProviderConfig.All(entry =>
+            other.ProviderConfig.TryGetValue(entry.Key, out var value) &&
+            string.Equals(entry.Value, value, StringComparison.Ordinal));
+
     private static Dictionary<string, string> NormalizeComparer(Dictionary<string, string> source) =>
         ReferenceEquals(source.Comparer, StringComparer.OrdinalIgnoreCase)
             ? source

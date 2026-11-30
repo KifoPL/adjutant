@@ -24,16 +24,16 @@ internal sealed class McpAccountRegistry(
         if (!caller.CanAccessAccount(account))
         {
             logger.LogWarning(
-                "MCP credential {CredentialId} for user {UserId} cannot access account {AccountId}",
-                caller.CredentialId, caller.UserId, accountId);
+                "MCP credential {CredentialId} cannot access account {AccountId}",
+                caller.CredentialId, accountId);
             return null;
         }
 
         if (!caller.AllowsAccount(accountId))
         {
             logger.LogWarning(
-                "MCP credential {CredentialId} for user {UserId} was denied access to account {AccountId}",
-                caller.CredentialId, caller.UserId, accountId);
+                "MCP credential {CredentialId} was denied access to account {AccountId}",
+                caller.CredentialId, accountId);
             throw new McpAccountAccessException(accountId);
         }
 
