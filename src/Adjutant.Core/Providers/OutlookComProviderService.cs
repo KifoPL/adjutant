@@ -432,7 +432,7 @@ public class OutlookComProviderService : IOutlookComProviderService
                 SaveToSentItems = true
             }, cancellationToken: cancellationToken);
 
-            _logger.LogInformation("Email sent successfully from Outlook.com account {AccountId} to {To}", accountId, to);
+            _logger.LogInformation("Email sent successfully from Outlook.com account {AccountId}", accountId);
 
             return $"sent-{DateTime.UtcNow:yyyyMMddHHmmss}";
         }

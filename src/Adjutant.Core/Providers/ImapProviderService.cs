@@ -65,8 +65,12 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
         _accountRegistry = accountRegistry;
         _passwordProtector = passwordProtector;
         _logger = logger;
+        OpenImap = OpenImapAsync;
         accountRegistry.OnAccountChanged(Invalidate);
     }
+
+    /// <summary>Opens and authenticates an IMAP connection. Tests replace it with a fake.</summary>
+    internal Func<ImapAccountConfig, CancellationToken, Task<ImapClient>> OpenImap { get; set; }
 
     /// <summary>
     /// Closes the pooled connection of an account that was removed or reconfigured. A call that
@@ -145,7 +149,7 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
 
     // ── Account configuration ────────────────────────────────────────
 
-    private async Task<ImapAccountConfig> ResolveConfigAsync(string accountId)
+    internal async Task<ImapAccountConfig> ResolveConfigAsync(string accountId)
     {
         var account = await _accountRegistry.GetAccountAsync(accountId)
             ?? throw new ProviderOperationException($"Account '{accountId}' not found in registry.");
@@ -172,7 +176,8 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
             InboxFolder: Get(pc, "inboxFolder", DefaultInbox),
             SentFolder: Get(pc, "sentFolder", DefaultSent),
             TrashFolder: Get(pc, "trashFolder", DefaultTrash),
-            JunkFolder: Get(pc, "junkFolder", DefaultJunk));
+            JunkFolder: Get(pc, "junkFolder", DefaultJunk),
+            Account: account);
 
         static string Get(IDictionary<string, string> d, string key, string fallback) =>
             d.TryGetValue(key, out var v) && !string.IsNullOrWhiteSpace(v) ? v : fallback;
@@ -236,7 +241,7 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
     /// reconnect-and-retry. The connection is kept open for subsequent calls rather
     /// than disposed, avoiding repeated AUTHENTICATE round-trips that IMAP hosts throttle.
     /// </summary>
-    private async Task<T> WithImapAsync<T>(
+    internal async Task<T> WithImapAsync<T>(
         ImapAccountConfig cfg, Func<ImapClient, Task<T>> action, CancellationToken ct)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -290,7 +295,7 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
         PooledImapConnection conn, ImapAccountConfig cfg, CancellationToken ct)
     {
         var existing = conn.Client;
-        if (existing is not null && conn.Config != cfg)
+        if (existing is not null && conn.Account?.HasSameConnection(cfg.Account) != true)
         {
             // The connection was opened with other settings or credentials (the account changed,
             // or a new account took over its ID). Never let it serve the current configuration.
@@ -317,9 +322,9 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
             await EvictClientAsync(conn);
         }
 
-        var fresh = await OpenImapAsync(cfg, ct);
+        var fresh = await OpenImap(cfg, ct);
         conn.Client = fresh;
-        conn.Config = cfg;
+        conn.Account = cfg.Account;
         return (fresh, false);
     }
 
@@ -332,7 +337,7 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
     {
         var client = conn.Client;
         conn.Client = null;
-        conn.Config = null;
+        conn.Account = null;
         if (client is null) return;
 
         try
@@ -361,8 +366,11 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
         public SemaphoreSlim Gate { get; } = new(1, 1);
         public ImapClient? Client { get; set; }
 
-        /// <summary>The settings that <see cref="Client"/> was opened and authenticated with.</summary>
-        public ImapAccountConfig? Config { get; set; }
+        /// <summary>
+        /// The account that <see cref="Client"/> was opened for. The client serves only an account
+        /// with the same owner and settings (<see cref="AccountInfo.HasSameConnection"/>).
+        /// </summary>
+        public AccountInfo? Account { get; set; }
 
         /// <summary>Set when the account was removed or changed; the connection is closed after use.</summary>
         public volatile bool Retired;
@@ -931,7 +939,8 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
         string ImapHost, int ImapPort,
         string SmtpHost, int SmtpPort,
         string Username, string Password,
-        string InboxFolder, string SentFolder, string TrashFolder, string JunkFolder);
+        string InboxFolder, string SentFolder, string TrashFolder, string JunkFolder,
+        AccountInfo Account);
 
     // ── Disposal ─────────────────────────────────────────────────────
 

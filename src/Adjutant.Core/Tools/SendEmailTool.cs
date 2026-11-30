@@ -59,8 +59,9 @@ public sealed class SendEmailTool(
 
         var toJoined = string.Join(", ", to);
 
-        logger.LogInformation("Sending email: to={To}, subject={Subject}, accountId={AccountId}",
-            toJoined, subject, accountId);
+        // Recipient addresses are personal data, so the log records only how many there are.
+        logger.LogInformation("Sending email: recipients={RecipientCount}, subject={Subject}, accountId={AccountId}",
+            to.Count, subject, accountId);
 
         // Determine which account to use
         Models.AccountInfo account;
@@ -139,7 +140,7 @@ public sealed class SendEmailTool(
                 accountUsed = account.Id
             };
 
-            logger.LogInformation("Sent email from account {AccountId} to {To}", account.Id, toJoined);
+            logger.LogInformation("Sent email from account {AccountId} to {RecipientCount} recipient(s)", account.Id, to.Count);
 
             return JsonSerializer.Serialize(result, new JsonSerializerOptions
             {

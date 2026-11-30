@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using Adjutant.Core.Configuration;
 using Adjutant.Core.Security;
 using Microsoft.AspNetCore.Components.Authorization;
@@ -55,10 +54,7 @@ public sealed class AdminAuthenticationStateProvider : RevalidatingServerAuthent
 
         if (reason != AdminSessionPolicy.Reason.None)
         {
-            _logger.LogInformation(
-                "Ending an admin console session for {Email}: {Reason}",
-                authenticationState.User.FindFirst(ClaimTypes.Email)?.Value ?? "(none)",
-                reason);
+            _logger.LogInformation("Ending an admin console session: {Reason}", reason);
         }
 
         return Task.FromResult(reason == AdminSessionPolicy.Reason.None);

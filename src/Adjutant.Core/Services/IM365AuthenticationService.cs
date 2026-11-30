@@ -56,4 +56,12 @@ public interface IM365AuthenticationService
         string[] scopes,
         string accountId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Drops the account's MSAL client and the tokens it holds in memory. The next call builds a
+    /// new client from the persisted token cache, so after the cache is deleted no token can be
+    /// acquired silently.
+    /// </summary>
+    /// <param name="accountId">Unique account identifier for token cache</param>
+    void ForgetAccount(string accountId);
 }

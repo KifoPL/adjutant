@@ -260,24 +260,18 @@ public class RemoveAccountCommand : AsyncCommand<RemoveAccountCommand.Settings>
 
     private void ClearMicrosoftCredentials(string accountId)
     {
-        var cacheDirectory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Adjutant"
-        );
-        var cacheFileName = $"msal_cache_{accountId}.bin";
-        var cacheFilePath = Path.Combine(cacheDirectory, cacheFileName);
-
-        if (File.Exists(cacheFilePath))
+        try
         {
-            try
-            {
-                File.Delete(cacheFilePath);
-                AnsiConsole.MarkupLine($"[dim]Deleted Microsoft token cache: {cacheFileName}[/]");
-            }
-            catch (Exception ex)
-            {
-                AnsiConsole.MarkupLine($"[yellow]Warning: Failed to delete Microsoft token cache: {ex.Message}[/]");
-            }
+            if (!ConfigurationPaths.HasMsalTokenCache(accountId))
+                return;
+
+            // Clears the platform store too: on macOS the tokens are in the Keychain, not the file.
+            ConfigurationPaths.DeleteMsalTokenCache(accountId);
+            AnsiConsole.MarkupLine($"[dim]Deleted Microsoft token cache: {Markup.Escape(Path.GetFileName(ConfigurationPaths.GetMsalCachePath(accountId)))}[/]");
+        }
+        catch (Exception ex)
+        {
+            AnsiConsole.MarkupLine($"[yellow]Warning: Failed to delete Microsoft token cache: {Markup.Escape(ex.Message)}[/]");
         }
     }
 

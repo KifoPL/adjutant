@@ -3,9 +3,11 @@ using Adjutant.Auth;
 using Adjutant.Core.Configuration;
 using Adjutant.Core.Models;
 using Adjutant.Core.Providers;
+using Adjutant.Core.Services;
 using Adjutant.Tests.Helpers;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Identity.Client.Extensions.Msal;
+using Rocks;
 
 namespace Adjutant.Tests.Auth;
 
@@ -133,6 +135,34 @@ public class AccountConfigurationServiceTests
         Assert.IsFalse(File.Exists(cache));
         Assert.IsFalse(Directory.Exists(google));
         Assert.IsNull(await service.GetAccountFromConfigAsync(account.Id));
+    }
+
+    [TestMethod]
+    public async Task ClearingMicrosoftCredentialsAlsoDropsTheTokensHeldInMemory()
+    {
+        var authExp = new IM365AuthenticationServiceCreateExpectations();
+        authExp.Setups.ForgetAccount("work");
+        var service = new AccountConfigurationService(NullLogger<AccountConfigurationService>.Instance, authExp.Instance());
+        var cache = ConfigurationPaths.GetMsalCachePath("work");
+        await File.WriteAllTextAsync(cache, "tokens");
+
+        await service.ClearCredentialsAsync("work", "microsoft365");
+
+        Assert.IsFalse(File.Exists(cache));
+        authExp.Verify();
+    }
+
+    [TestMethod]
+    public async Task RemovingAnOwnedAccountAlsoDropsTheTokensHeldInMemory()
+    {
+        var authExp = new IM365AuthenticationServiceCreateExpectations();
+        authExp.Setups.ForgetAccount("owned");
+        var service = new AccountConfigurationService(NullLogger<AccountConfigurationService>.Instance, authExp.Instance());
+        await service.AddAccountAsync(TestData.CreateAccount(id: "owned", owner: "owner@example.com"));
+
+        await service.RemoveAccountAsync("owned");
+
+        authExp.Verify();
     }
 
     [TestMethod]

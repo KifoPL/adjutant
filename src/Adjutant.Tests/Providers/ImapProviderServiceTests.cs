@@ -68,7 +68,8 @@ public class ImapProviderServiceTests
         InboxFolder: "INBOX",
         SentFolder: "Sent Items",
         TrashFolder: "Deleted Items",
-        JunkFolder: "Junk E-mail");
+        JunkFolder: "Junk E-mail",
+        Account: Adjutant.Tests.Helpers.TestData.CreateAccount(id: "acc-1", provider: "imap"));
 
     [TestMethod]
     [DataRow("inbox", "INBOX")]

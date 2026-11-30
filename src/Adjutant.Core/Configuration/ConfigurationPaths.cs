@@ -110,9 +110,17 @@ public static class ConfigurationPaths
     public static bool HasAccountCredentials(string accountId)
     {
         ValidateAccountIdForPaths(accountId);
-        return File.Exists(GetMsalCachePath(accountId)) ||
-            Directory.Exists(GetGoogleCredentialsDirectory(accountId)) ||
-            M365TokenCacheStorage.HasData(accountId);
+        return HasMsalTokenCache(accountId) || Directory.Exists(GetGoogleCredentialsDirectory(accountId));
+    }
+
+    /// <summary>
+    /// True when the account has an MSAL token cache: the cache file, or token data in the
+    /// platform store (the Keychain on macOS).
+    /// </summary>
+    public static bool HasMsalTokenCache(string accountId)
+    {
+        ValidateAccountIdForPaths(accountId);
+        return File.Exists(GetMsalCachePath(accountId)) || M365TokenCacheStorage.HasData(accountId);
     }
 
     /// <summary>

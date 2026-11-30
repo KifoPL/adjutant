@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Adjutant.Core.Configuration;
 using Adjutant.Core.Models;
+using Adjutant.Core.Services;
 using Microsoft.Extensions.Logging;
 
 namespace Adjutant.Auth;
@@ -20,10 +21,16 @@ public sealed class AccountConfigurationService : IAccountConfigurationService
 
     private readonly SemaphoreSlim _fileLock = new(1, 1);
     private readonly ILogger<AccountConfigurationService> _logger;
+    private readonly IM365AuthenticationService? _m365Auth;
 
-    public AccountConfigurationService(ILogger<AccountConfigurationService> logger)
+    /// <param name="m365Auth">
+    /// The server's Microsoft sign-in service. When given, clearing or removing an account's
+    /// credentials also drops the tokens that the service holds in memory.
+    /// </param>
+    public AccountConfigurationService(ILogger<AccountConfigurationService> logger, IM365AuthenticationService? m365Auth = null)
     {
         _logger = logger;
+        _m365Auth = m365Auth;
     }
 
     public async Task<IReadOnlyList<AccountInfo>> GetAllAccountsFromConfigAsync(CancellationToken ct = default)
@@ -115,7 +122,9 @@ public sealed class AccountConfigurationService : IAccountConfigurationService
             provider = GetStringProperty(node, "Provider");
             if (GetStringProperty(node, "Owner") is not null)
             {
-                ConfigurationPaths.DeleteAccountCredentialFiles(GetStringProperty(node, "Id") ?? accountId);
+                var storedId = GetStringProperty(node, "Id") ?? accountId;
+                _m365Auth?.ForgetAccount(storedId);
+                ConfigurationPaths.DeleteAccountCredentialFiles(storedId);
                 clearCredentials = false;
             }
 
@@ -394,6 +403,8 @@ public sealed class AccountConfigurationService : IAccountConfigurationService
     {
         try
         {
+            // Drop the in-memory client first, so no call gets a token from it after this point.
+            _m365Auth?.ForgetAccount(accountId);
             // Also clears the macOS Keychain entry, where MSAL keeps the tokens on that platform.
             ConfigurationPaths.DeleteMsalTokenCache(accountId);
             _logger.LogInformation("Cleared MSAL token cache for account '{AccountId}'", accountId);

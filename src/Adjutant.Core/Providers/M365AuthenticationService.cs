@@ -18,15 +18,12 @@ public class M365AuthenticationService : IM365AuthenticationService
     {
         _logger = logger;
         // The CLI has no account registry; there each command builds its client once.
-        accountRegistry?.OnAccountChanged(Invalidate);
+        // An account that was removed or reconfigured must not keep its in-memory client.
+        accountRegistry?.OnAccountChanged(ForgetAccount);
     }
 
-    /// <summary>
-    /// Drops the MSAL client of an account that was removed or reconfigured, with the tokens it
-    /// holds in memory. The next call builds a client from the account's current settings and
-    /// its persisted token cache.
-    /// </summary>
-    internal void Invalidate(string accountId) => _apps.TryRemove(accountId, out _);
+    /// <inheritdoc/>
+    public void ForgetAccount(string accountId) => _apps.TryRemove(accountId, out _);
 
     /// <inheritdoc/>
     public async Task<string> AuthenticateInteractiveAsync(
