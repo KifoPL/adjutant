@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Adjutant.Core.Configuration;
 using Adjutant.Core.Models;
+using Adjutant.Core.Services;
 using Microsoft.Extensions.Logging;
 
 namespace Adjutant.Auth;
@@ -20,10 +21,25 @@ public sealed class AccountConfigurationService : IAccountConfigurationService
 
     private readonly SemaphoreSlim _fileLock = new(1, 1);
     private readonly ILogger<AccountConfigurationService> _logger;
+    private readonly IM365AuthenticationService? _m365Auth;
+    private readonly IReadOnlyList<IPendingSignInCanceller> _pendingSignIns;
 
-    public AccountConfigurationService(ILogger<AccountConfigurationService> logger)
+    /// <param name="m365Auth">
+    /// The server's Microsoft sign-in service. When given, clearing or removing an account's
+    /// credentials also drops the tokens that the service holds in memory.
+    /// </param>
+    /// <param name="pendingSignIns">
+    /// The server's running sign-in flows. They are cancelled before an account's credentials are
+    /// cleared, so a flow that finishes late cannot store tokens again.
+    /// </param>
+    public AccountConfigurationService(
+        ILogger<AccountConfigurationService> logger,
+        IM365AuthenticationService? m365Auth = null,
+        IEnumerable<IPendingSignInCanceller>? pendingSignIns = null)
     {
         _logger = logger;
+        _m365Auth = m365Auth;
+        _pendingSignIns = pendingSignIns?.ToList() ?? [];
     }
 
     public async Task<IReadOnlyList<AccountInfo>> GetAllAccountsFromConfigAsync(CancellationToken ct = default)
@@ -56,6 +72,8 @@ public sealed class AccountConfigurationService : IAccountConfigurationService
             // Check for duplicate
             if (FindAccountIndex(accountsArray, account.Id) >= 0)
                 throw new InvalidOperationException($"Account '{account.Id}' already exists.");
+            if (account.Owner is not null && ConfigurationPaths.HasAccountCredentials(account.Id))
+                throw new InvalidOperationException($"Account '{account.Id}' has cached credentials. Choose a new account ID.");
 
             accountsArray.Add(AccountInfoToNode(account));
             await WriteConfigAsync(root, ct);
@@ -79,7 +97,12 @@ public sealed class AccountConfigurationService : IAccountConfigurationService
             if (index < 0)
                 throw new InvalidOperationException($"Account '{account.Id}' not found.");
 
-            accountsArray[index] = AccountInfoToNode(account);
+            // An edit may have started before the operator reassigned the account.
+            var current = accountsArray[index]?.AsObject();
+            var updated = AccountInfoToNode(account);
+            updated["Owner"] = GetStringProperty(current, "Owner");
+            updated["OrganizationId"] = GetStringProperty(current, "OrganizationId") ?? AccountInfo.DefaultOrganizationId;
+            accountsArray[index] = updated;
             await WriteConfigAsync(root, ct);
 
             _logger.LogInformation("Updated account '{AccountId}'", account.Id);
@@ -93,6 +116,7 @@ public sealed class AccountConfigurationService : IAccountConfigurationService
     public async Task RemoveAccountAsync(string accountId, bool clearCredentials = false, CancellationToken ct = default)
     {
         string? provider = null;
+        string? ownedAccountId = null;
 
         await _fileLock.WaitAsync(ct);
         try
@@ -106,6 +130,11 @@ public sealed class AccountConfigurationService : IAccountConfigurationService
             // Capture provider before removal for credential clearing
             var node = accountsArray[index]?.AsObject();
             provider = GetStringProperty(node, "Provider");
+            if (GetStringProperty(node, "Owner") is not null)
+            {
+                ownedAccountId = GetStringProperty(node, "Id") ?? accountId;
+                clearCredentials = false;
+            }
 
             accountsArray.RemoveAt(index);
             await WriteConfigAsync(root, ct);
@@ -116,6 +145,11 @@ public sealed class AccountConfigurationService : IAccountConfigurationService
         {
             _fileLock.Release();
         }
+
+        // The account is removed first, so a failure here cannot leave it configured. Its leftover
+        // credentials still block another owner from reusing the ID (see AddAccountAsync).
+        if (ownedAccountId is not null)
+            DeleteOwnedAccountCredentials(ownedAccountId);
 
         if (clearCredentials && provider is not null)
         {
@@ -232,11 +266,13 @@ public sealed class AccountConfigurationService : IAccountConfigurationService
     /// <summary>
     /// Converts an AccountInfo to a JsonNode (always PascalCase output).
     /// </summary>
-    private static JsonNode AccountInfoToNode(AccountInfo account)
+    private static JsonObject AccountInfoToNode(AccountInfo account)
     {
         var obj = new JsonObject
         {
             ["Id"] = account.Id,
+            ["Owner"] = account.Owner,
+            ["OrganizationId"] = account.OrganizationId,
             ["DisplayName"] = account.DisplayName,
             ["Provider"] = account.Provider,
             ["Enabled"] = account.Enabled,
@@ -318,6 +354,8 @@ public sealed class AccountConfigurationService : IAccountConfigurationService
             results.Add(new AccountInfo
             {
                 Id = id,
+                Owner = GetStringProperty(obj, "Owner"),
+                OrganizationId = GetStringProperty(obj, "OrganizationId") ?? AccountInfo.DefaultOrganizationId,
                 DisplayName = displayName,
                 Provider = provider,
                 Enabled = enabled,
@@ -374,25 +412,54 @@ public sealed class AccountConfigurationService : IAccountConfigurationService
         return result;
     }
 
+    /// <summary>
+    /// Stops everything that could still write tokens for the account: running sign-ins first,
+    /// then the in-memory MSAL client (which also stops it writing its cache).
+    /// </summary>
+    private void StopTokenWriters(string accountId)
+    {
+        foreach (var pending in _pendingSignIns)
+            pending.CancelPendingSignIns(accountId);
+        _m365Auth?.ForgetAccount(accountId);
+    }
+
+    private void DeleteOwnedAccountCredentials(string accountId)
+    {
+        try
+        {
+            StopTokenWriters(accountId);
+            ConfigurationPaths.DeleteAccountCredentialFiles(accountId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex,
+                "Removed account '{AccountId}' but could not delete its stored credentials. Another owner cannot reuse the ID until they are deleted.",
+                accountId);
+        }
+    }
+
     private void ClearMicrosoftCredentials(string accountId)
     {
-        var cachePath = ConfigurationPaths.GetMsalCachePath(accountId);
-        if (File.Exists(cachePath))
+        try
         {
-            try
-            {
-                File.Delete(cachePath);
-                _logger.LogInformation("Deleted MSAL token cache for account '{AccountId}'", accountId);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to delete MSAL token cache for account '{AccountId}'", accountId);
-            }
+            // Stop sign-ins and the in-memory client first, so nothing writes tokens after the delete.
+            StopTokenWriters(accountId);
+            // Also clears the macOS Keychain entry, where MSAL keeps the tokens on that platform.
+            ConfigurationPaths.DeleteMsalTokenCache(accountId);
+            _logger.LogInformation("Cleared MSAL token cache for account '{AccountId}'", accountId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to delete MSAL token cache for account '{AccountId}'", accountId);
         }
     }
 
     private void ClearGoogleCredentials(string accountId)
     {
+        // A Google consent that finishes after this point must not store tokens again.
+        foreach (var pending in _pendingSignIns)
+            pending.CancelPendingSignIns(accountId);
+
         var credDir = ConfigurationPaths.GetGoogleCredentialsDirectory(accountId);
         if (Directory.Exists(credDir))
         {

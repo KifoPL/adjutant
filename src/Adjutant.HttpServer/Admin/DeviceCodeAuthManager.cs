@@ -8,13 +8,13 @@ namespace Adjutant.HttpServer.Admin;
 /// Manages device code authentication flows for headless/containerized environments.
 /// Tracks pending authentication requests and their status.
 /// </summary>
-public class DeviceCodeAuthManager
+public class DeviceCodeAuthManager : IPendingSignInCanceller
 {
     private readonly IM365AuthenticationService _m365Auth;
     private readonly IGoogleAuthenticationService _googleAuth;
     private readonly IAccountRegistry _accountRegistry;
     private readonly ILogger<DeviceCodeAuthManager> _logger;
-    private readonly ConcurrentDictionary<string, AuthFlowState> _pendingFlows = new();
+    private readonly ConcurrentDictionary<string, AuthFlowState> _pendingFlows = new(StringComparer.OrdinalIgnoreCase);
 
     public DeviceCodeAuthManager(
         IM365AuthenticationService m365Auth,
@@ -26,6 +26,9 @@ public class DeviceCodeAuthManager
         _googleAuth = googleAuth;
         _accountRegistry = accountRegistry;
         _logger = logger;
+        // A sign-in started for a removed or reconfigured account must not store tokens for
+        // whatever account uses the ID next.
+        accountRegistry.OnAccountChanged(accountId => CancelFlow(accountId));
     }
 
     /// <summary>
@@ -86,6 +89,9 @@ public class DeviceCodeAuthManager
         };
     }
 
+    /// <inheritdoc/>
+    public void CancelPendingSignIns(string accountId) => CancelFlow(accountId);
+
     /// <summary>
     /// Cancel a pending device code authentication flow.
     /// </summary>
@@ -119,7 +125,7 @@ public class DeviceCodeAuthManager
 
         // Check if any JSON calendar accounts reference this account for OneDrive access
         var allAccounts = await _accountRegistry.GetAllAccountsAsync();
-        var needsFilesRead = CredentialDelegation.FindBorrowers(allAccounts, account.Id).Count > 0;
+        var needsFilesRead = CredentialDelegation.FindBorrowers(allAccounts, account).Count > 0;
 
         if (needsFilesRead)
         {

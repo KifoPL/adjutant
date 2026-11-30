@@ -2,8 +2,12 @@ using System.Text.Json;
 using Adjutant.Auth;
 using Adjutant.Core.Configuration;
 using Adjutant.Core.Models;
+using Adjutant.Core.Providers;
+using Adjutant.Core.Services;
 using Adjutant.Tests.Helpers;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Identity.Client.Extensions.Msal;
+using Rocks;
 
 namespace Adjutant.Tests.Auth;
 
@@ -96,6 +100,149 @@ public class AccountConfigurationServiceTests
     }
 
     [TestMethod]
+    public async Task UpdatingAnAccountPreservesItsStoredOwnerAndOrganization()
+    {
+        var service = CreateService();
+        await service.AddAccountAsync(TestData.CreateAccount(id: "owned", owner: "owner@example.com", organizationId: "organization"));
+        await service.UpdateAccountAsync(TestData.CreateAccount(id: "owned", displayName: "Updated"));
+
+        var stored = await service.GetAccountFromConfigAsync("owned");
+        Assert.IsNotNull(stored);
+        Assert.AreEqual("owner@example.com", stored.Owner);
+        Assert.AreEqual("organization", stored.OrganizationId);
+        Assert.AreEqual("Updated", stored.DisplayName);
+    }
+
+    [TestMethod]
+    [DataRow("owned")]
+    [DataRow("jane.work")]
+    public async Task OwnedAccountsRejectLeftoverCredentialsAndClearTheirFilesOnRemoval(string accountId)
+    {
+        var service = CreateService();
+        var account = TestData.CreateAccount(id: accountId, owner: "owner@example.com");
+        var cache = ConfigurationPaths.GetMsalCachePath(account.Id);
+        var google = ConfigurationPaths.GetGoogleCredentialsDirectory(account.Id);
+
+        await File.WriteAllTextAsync(cache, "stale");
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => service.AddAccountAsync(account));
+        File.Delete(cache);
+        await service.AddAccountAsync(account);
+
+        await File.WriteAllTextAsync(cache, "current");
+        Directory.CreateDirectory(google);
+        await service.RemoveAccountAsync(account.Id);
+
+        Assert.IsFalse(File.Exists(cache));
+        Assert.IsFalse(Directory.Exists(google));
+        Assert.IsNull(await service.GetAccountFromConfigAsync(account.Id));
+    }
+
+    [TestMethod]
+    public async Task ClearingMicrosoftCredentialsAlsoDropsTheTokensHeldInMemory()
+    {
+        var authExp = new IM365AuthenticationServiceCreateExpectations();
+        authExp.Setups.ForgetAccount("work");
+        var service = new AccountConfigurationService(NullLogger<AccountConfigurationService>.Instance, authExp.Instance());
+        var cache = ConfigurationPaths.GetMsalCachePath("work");
+        await File.WriteAllTextAsync(cache, "tokens");
+
+        await service.ClearCredentialsAsync("work", "microsoft365");
+
+        Assert.IsFalse(File.Exists(cache));
+        authExp.Verify();
+    }
+
+    [TestMethod]
+    public async Task RemovingAnOwnedAccountAlsoDropsTheTokensHeldInMemory()
+    {
+        var authExp = new IM365AuthenticationServiceCreateExpectations();
+        authExp.Setups.ForgetAccount("owned");
+        var service = new AccountConfigurationService(NullLogger<AccountConfigurationService>.Instance, authExp.Instance());
+        await service.AddAccountAsync(TestData.CreateAccount(id: "owned", owner: "owner@example.com"));
+
+        await service.RemoveAccountAsync("owned");
+
+        authExp.Verify();
+    }
+
+    [TestMethod]
+    public async Task RemovingAnOwnedAccountSucceedsWhenItsCredentialsCannotBeDeleted()
+    {
+        var service = CreateService();
+        await service.AddAccountAsync(TestData.CreateAccount(id: "owned", owner: "owner@example.com"));
+        // A directory where the token cache file should be cannot be deleted as a file.
+        var cache = ConfigurationPaths.GetMsalCachePath("owned");
+        Directory.CreateDirectory(cache);
+
+        await service.RemoveAccountAsync("owned");
+
+        Assert.IsNull(await service.GetAccountFromConfigAsync("owned"));
+        // The leftover still blocks another owner from taking the ID.
+        Assert.IsTrue(Directory.Exists(cache));
+    }
+
+    [TestMethod]
+    public async Task ClearingAndRemovingStopSignInsAndTheInMemoryClientBeforeDeletingTokens()
+    {
+        var steps = new List<string>();
+        var cache = ConfigurationPaths.GetMsalCachePath("owned");
+        var authExp = new IM365AuthenticationServiceCreateExpectations();
+        authExp.Setups.ForgetAccount("work").Callback(_ => steps.Add($"forget, cache present: {File.Exists(ConfigurationPaths.GetMsalCachePath("work"))}"));
+        authExp.Setups.ForgetAccount("owned").Callback(_ => steps.Add($"forget, cache present: {File.Exists(cache)}"));
+        var canceller = new RecordingCanceller(id => steps.Add($"cancel {id}, cache present: {File.Exists(ConfigurationPaths.GetMsalCachePath(id))}"));
+        var service = new AccountConfigurationService(
+            NullLogger<AccountConfigurationService>.Instance, authExp.Instance(), [canceller]);
+
+        await File.WriteAllTextAsync(ConfigurationPaths.GetMsalCachePath("work"), "tokens");
+        await service.ClearCredentialsAsync("work", "microsoft365");
+
+        await service.AddAccountAsync(TestData.CreateAccount(id: "owned", owner: "owner@example.com"));
+        await File.WriteAllTextAsync(cache, "tokens");
+        await service.RemoveAccountAsync("owned");
+
+        CollectionAssert.AreEqual(new[]
+        {
+            "cancel work, cache present: True",
+            "forget, cache present: True",
+            "cancel owned, cache present: True",
+            "forget, cache present: True"
+        }, steps);
+        Assert.IsFalse(File.Exists(ConfigurationPaths.GetMsalCachePath("work")));
+        Assert.IsFalse(File.Exists(cache));
+        authExp.Verify();
+    }
+
+    private sealed class RecordingCanceller(Action<string> onCancel) : IPendingSignInCanceller
+    {
+        public void CancelPendingSignIns(string accountId) => onCancel(accountId);
+    }
+
+    [TestMethod]
+    public void MicrosoftTokensInThePlatformStoreCountAsCredentialsAndAreDeleted()
+    {
+        // Detection and deletion go through MSAL's own storage. Tests use its plain-file backend
+        // (see TestAssemblySetup), so this never touches the macOS Keychain.
+        var accountId = "platform-" + Guid.NewGuid().ToString("N");
+        var storage = Storage.Create(M365TokenCacheStorage.CreateProperties(accountId));
+        Assert.IsFalse(ConfigurationPaths.HasAccountCredentials(accountId));
+
+        storage.WriteData("{}"u8.ToArray());
+        try
+        {
+            Assert.IsTrue(ConfigurationPaths.HasAccountCredentials(accountId));
+
+            ConfigurationPaths.DeleteAccountCredentialFiles(accountId);
+
+            Assert.IsFalse(ConfigurationPaths.HasAccountCredentials(accountId));
+            Assert.AreEqual(0, storage.ReadData().Length);
+        }
+        finally
+        {
+            storage.Clear(ignoreExceptions: true);
+        }
+    }
+
+    [TestMethod]
     public async Task GetAccount_ConfigWithNoPermissionsBlock_GrantsEverything()
     {
         // A config written before this feature existed.
@@ -116,6 +263,8 @@ public class AccountConfigurationServiceTests
         var stored = await CreateService().GetAccountFromConfigAsync("legacy");
 
         Assert.IsNotNull(stored);
+        Assert.IsNull(stored.Owner);
+        Assert.AreEqual(AccountInfo.DefaultOrganizationId, stored.OrganizationId);
         foreach (var permission in AccountPermissions.AllPermissions)
             Assert.IsTrue(stored.Permissions.IsGranted(permission), permission.ToString());
     }

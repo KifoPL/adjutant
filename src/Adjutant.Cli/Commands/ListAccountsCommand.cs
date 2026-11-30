@@ -146,8 +146,7 @@ public class ListAccountsCommand : AsyncCommand<ListAccountsCommand.Settings>
         var providerConfig = new Dictionary<string, string>();
         if (TryGetElement(account, out var providerConfigElem, "ProviderConfig", "providerConfig"))
         {
-            providerConfig = providerConfigElem.Deserialize<Dictionary<string, string>>()
-                ?? new Dictionary<string, string>();
+            providerConfig = AccountConfigJson.ReadProviderConfig(providerConfigElem);
         }
 
         var accountInfo = new AccountInfo
@@ -207,8 +206,7 @@ public class ListAccountsCommand : AsyncCommand<ListAccountsCommand.Settings>
                 return "[yellow]No config[/]";
             }
 
-            var providerConfig = providerConfigElem.Deserialize<Dictionary<string, string>>()
-                ?? new Dictionary<string, string>();
+            var providerConfig = AccountConfigJson.ReadProviderConfig(providerConfigElem);
 
             // Build a temporary AccountInfo to use the shared auth-requirement logic
             var accountInfo = new AccountInfo

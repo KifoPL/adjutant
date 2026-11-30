@@ -1,0 +1,80 @@
+using System.Text;
+using Adjutant.Core.Configuration;
+using Adjutant.Core.Providers;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Identity.Client.Extensions.Msal;
+
+namespace Adjutant.Tests.Providers;
+
+/// <summary>
+/// After an account's credentials are cleared, a call that still holds the old MSAL client must
+/// not use or write the account's token store any more.
+/// </summary>
+[TestClass]
+[DoNotParallelize]
+public class M365AuthenticationServiceTests
+{
+    private const string AccountId = "forget-me";
+    private const string ClientId = "11111111-1111-1111-1111-111111111111";
+
+    // A token cache with one signed-in account, in MSAL's own format.
+    private const string CacheWithAnAccount = $$"""
+        {
+          "Account": {
+            "uid.utid-login.microsoftonline.com-utid": {
+              "home_account_id": "uid.utid", "environment": "login.microsoftonline.com", "realm": "utid",
+              "local_account_id": "uid", "username": "someone@example.com", "authority_type": "MSSTS"
+            }
+          },
+          "RefreshToken": {
+            "uid.utid-login.microsoftonline.com-refreshtoken-{{ClientId}}--": {
+              "home_account_id": "uid.utid", "environment": "login.microsoftonline.com",
+              "credential_type": "RefreshToken", "client_id": "{{ClientId}}", "secret": "refresh-secret"
+            }
+          },
+          "IdToken": {}, "AccessToken": {}, "AppMetadata": {}
+        }
+        """;
+
+    private string _tempDir = "";
+    private string? _originalEnv;
+
+    [TestInitialize]
+    public void Setup()
+    {
+        _originalEnv = Environment.GetEnvironmentVariable(ConfigurationPaths.ConfigEnvVariable);
+        _tempDir = Path.Combine(Path.GetTempPath(), "adjutant-msal-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_tempDir);
+        Environment.SetEnvironmentVariable(ConfigurationPaths.ConfigEnvVariable, _tempDir);
+    }
+
+    [TestCleanup]
+    public void Cleanup()
+    {
+        Environment.SetEnvironmentVariable(ConfigurationPaths.ConfigEnvVariable, _originalEnv);
+        try { Directory.Delete(_tempDir, recursive: true); } catch (IOException) { }
+    }
+
+    [TestMethod]
+    public async Task AForgottenClientNoLongerUsesTheTokenStore()
+    {
+        var service = new M365AuthenticationService(NullLogger<M365AuthenticationService>.Instance);
+        var storage = Storage.Create(M365TokenCacheStorage.CreateProperties(AccountId));
+        storage.WriteData(Encoding.UTF8.GetBytes(CacheWithAnAccount));
+
+        var oldClient = await service.GetOrCreateAppAsync("utid", ClientId, AccountId);
+        Assert.AreEqual(1, (await oldClient.GetAccountsAsync()).Count(), "The client reads the store while registered.");
+
+        service.ForgetAccount(AccountId);
+        storage.Clear(ignoreExceptions: true);
+        storage.WriteData(Encoding.UTF8.GetBytes(CacheWithAnAccount.Replace("someone@", "other@")));
+
+        // The old client keeps what it had in memory but no longer syncs with the store.
+        var accounts = (await oldClient.GetAccountsAsync()).ToList();
+        Assert.IsTrue(accounts.All(a => a.Username != "other@example.com"));
+
+        var newClient = await service.GetOrCreateAppAsync("utid", ClientId, AccountId);
+        Assert.AreNotSame(oldClient, newClient);
+        Assert.AreEqual("other@example.com", (await newClient.GetAccountsAsync()).Single().Username);
+    }
+}

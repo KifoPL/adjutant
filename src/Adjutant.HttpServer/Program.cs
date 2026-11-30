@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using Adjutant.Auth;
 using Adjutant.Core.Configuration;
 using Adjutant.Core.Security;
+using Adjutant.Core.Services;
 using Adjutant.HttpServer.Admin;
 using Adjutant.HttpServer.BlazorAdmin;
 using Adjutant.HttpServer.Endpoints;
@@ -131,6 +132,9 @@ public class Program
         builder.Services.AddSingleton<IAccountConfigurationService, AccountConfigurationService>();
         builder.Services.AddSingleton<DeviceCodeAuthManager>();
         builder.Services.AddSingleton<GoogleOAuthManager>();
+        // Cancelled before an account's credentials are cleared (AccountConfigurationService).
+        builder.Services.AddSingleton<IPendingSignInCanceller>(sp => sp.GetRequiredService<DeviceCodeAuthManager>());
+        builder.Services.AddSingleton<IPendingSignInCanceller>(sp => sp.GetRequiredService<GoogleOAuthManager>());
 
         // API keys guarding the MCP + attachment endpoints. Registered explicitly (rather than
         // relying on constructor defaults) so the optional path/bootstrap arguments stay
@@ -197,7 +201,10 @@ public class Program
         builder.Services.AddAuthorizationBuilder()
             .AddPolicy(McpApiKeyHandler.PolicyName, policy => policy
                 .AddAuthenticationSchemes(McpOAuthSetup.BearerScheme)
-                .RequireAuthenticatedUser());
+                .RequireAuthenticatedUser())
+            .AddPolicy(McpApiKeyHandler.OptionalPolicyName, policy => policy
+                .AddAuthenticationSchemes(McpOAuthSetup.BearerScheme)
+                .RequireAssertion(_ => true));
 
         // Configure MCP server with HTTP/SSE transport and register tools
         var requireMcpCredential = builder.Configuration.GetValue("Adjutant:Mcp:RequireApiKey", true);
@@ -313,11 +320,9 @@ public class Program
         // OpenIddict serves token, revocation and discovery itself.
         app.MapMcpOAuth();
 
-        if (requireMcpCredential)
-        {
-            mcpEndpoints.RequireAuthorization(McpApiKeyHandler.PolicyName);
-            attachmentEndpoints.RequireAuthorization(McpApiKeyHandler.PolicyName);
-        }
+        var mcpPolicy = requireMcpCredential ? McpApiKeyHandler.PolicyName : McpApiKeyHandler.OptionalPolicyName;
+        mcpEndpoints.RequireAuthorization(mcpPolicy);
+        attachmentEndpoints.RequireAuthorization(mcpPolicy);
 
         // Map admin API endpoints
         app.MapAdminEndpoints();

@@ -70,10 +70,19 @@ public sealed class GetEmailAttachmentTool(
             }
 
             // stash mode
-            var stored = attachmentStore.Put(content.Name, content.ContentType, content.Bytes, account.Id);
-            if (stored == null)
-                throw new McpException(
-                    $"Could not stash the attachment ({content.Bytes.LongLength:N0} bytes); the attachment is over the per-attachment cap or the store is full. Try inline mode if the file is small.");
+            var result = attachmentStore.TryPut(content.Name, content.ContentType, content.Bytes, out var stored, account.Id);
+            if (result != AttachmentPutResult.Stored || stored is null)
+                throw new McpException(result switch
+                {
+                    AttachmentPutResult.TooLarge =>
+                        $"Could not stash the attachment ({content.Bytes.LongLength:N0} bytes); it is over the per-attachment cap.",
+                    AttachmentPutResult.OwnerQuotaFull =>
+                        $"Could not stash the attachment ({content.Bytes.LongLength:N0} bytes); your attachment quota is full. " +
+                        "Send or delete attachments you stashed or uploaded, or wait for them to expire. Try inline mode if the file is small.",
+                    _ =>
+                        $"Could not stash the attachment ({content.Bytes.LongLength:N0} bytes); the server attachment cache is full. " +
+                        "Try again in a few minutes, or try inline mode if the file is small.",
+                });
 
             logger.LogInformation(
                 "Stashed inbound attachment {AttachmentId} from {EmailId} as {StoreId} ({Size} bytes)",

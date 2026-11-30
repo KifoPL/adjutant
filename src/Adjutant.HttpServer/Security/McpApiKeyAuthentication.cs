@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Encodings.Web;
+using Adjutant.Core.Configuration;
 using Adjutant.Core.Security;
 using Adjutant.HttpServer.Identity;
 using Microsoft.AspNetCore.Authentication;
@@ -23,25 +24,31 @@ public sealed class McpApiKeyHandler : AuthenticationHandler<AuthenticationSchem
 
     /// <summary>Authorization policy that guards the MCP and attachment endpoints.</summary>
     public const string PolicyName = "McpClient";
+    internal const string OptionalPolicyName = "OptionalMcpClient";
 
     /// <summary>Header accepted as an alternative to <c>Authorization: Bearer</c>.</summary>
     public const string ApiKeyHeader = "X-Api-Key";
 
     /// <summary>Claim carrying the id of the key that authenticated the request, for audit logs.</summary>
     public const string KeyIdClaimType = "mcp:key_id";
+    internal const string OwnerClaimType = "mcp:key_owner";
+    internal const string OrganizationClaimType = "mcp:key_organization";
 
     private const string BearerPrefix = "Bearer ";
 
     private readonly IMcpKeyStore _keyStore;
+    private readonly IOptionsMonitor<AdminAuthConfiguration> _adminAuth;
 
     public McpApiKeyHandler(
         IOptionsMonitor<AuthenticationSchemeOptions> options,
         ILoggerFactory loggerFactory,
         UrlEncoder encoder,
-        IMcpKeyStore keyStore)
+        IMcpKeyStore keyStore,
+        IOptionsMonitor<AdminAuthConfiguration> adminAuth)
         : base(options, loggerFactory, encoder)
     {
         _keyStore = keyStore;
+        _adminAuth = adminAuth;
     }
 
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
@@ -53,21 +60,43 @@ public sealed class McpApiKeyHandler : AuthenticationHandler<AuthenticationSchem
         if (presented is null)
             return Task.FromResult(AuthenticateResult.NoResult());
 
-        var key = _keyStore.Validate(presented);
+        // The owner is checked inside Validate, so a refused key is not marked as used.
+        string? refusedKeyId = null;
+        var allowedEmails = _adminAuth.CurrentValue.AllowedEmails;
+        var key = _keyStore.Validate(presented, candidate =>
+        {
+            if (candidate.Owner is null || AdminEmailAllowList.IsAllowed(candidate.Owner, allowedEmails))
+                return true;
+            refusedKeyId = candidate.Id;
+            return false;
+        });
         if (key is null)
         {
-            Logger.LogWarning(
-                "Rejected MCP request with an invalid API key. Path={Path} RemoteIp={RemoteIp}",
-                Request.Path, Context.Connection.RemoteIpAddress);
+            if (refusedKeyId is not null)
+            {
+                // The owner's email is personal data; the key ID identifies the key.
+                Logger.LogWarning(
+                    "Rejected MCP request with API key {KeyId}: the key owner is no longer allowed. Path={Path} RemoteIp={RemoteIp}",
+                    refusedKeyId, Request.Path, Context.Connection.RemoteIpAddress);
+            }
+            else
+            {
+                Logger.LogWarning(
+                    "Rejected MCP request with an invalid API key. Path={Path} RemoteIp={RemoteIp}",
+                    Request.Path, Context.Connection.RemoteIpAddress);
+            }
             return Task.FromResult(AuthenticateResult.Fail("Invalid API key."));
         }
 
         var identity = new ClaimsIdentity(
             [
                 new Claim(ClaimTypes.Name, key.Label),
-                new Claim(KeyIdClaimType, key.Id)
+                new Claim(KeyIdClaimType, key.Id),
+                new Claim(OrganizationClaimType, key.OrganizationId)
             ],
             SchemeName);
+        if (key.Owner is not null)
+            identity.AddClaim(new Claim(OwnerClaimType, key.Owner));
         foreach (var accountId in key.AllowedAccounts ?? [])
             identity.AddClaim(new Claim(McpAccountSelection.ClaimType, accountId));
 

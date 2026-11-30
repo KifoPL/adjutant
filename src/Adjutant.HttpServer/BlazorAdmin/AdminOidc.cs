@@ -314,7 +314,7 @@ public sealed class AdminSignInProcessor
             !string.Equals(emailVerified, "true", StringComparison.OrdinalIgnoreCase))
         {
             _logger.LogWarning(
-                "{Scheme} reported {Email} as unverified; refusing sign-in.", scheme, normalizedEmail);
+                "{Scheme} reported the sign-in email as unverified; refusing sign-in.", scheme);
             return Deny(context, "unverified");
         }
 
@@ -325,14 +325,14 @@ public sealed class AdminSignInProcessor
             if (!_claimCode.IsActive)
             {
                 _logger.LogError(
-                    "No admin allow-list is configured and no claim code is outstanding, so {Email} " +
-                    "cannot be admitted. Restart the server to issue a new claim code.", normalizedEmail);
+                    "No admin allow-list is configured and no claim code is outstanding, so a {Scheme} " +
+                    "sign-in cannot be admitted. Restart the server to issue a new claim code.", scheme);
                 return Deny(context, "unclaimable");
             }
 
             var token = _pending.Add(normalizedEmail, scheme, subject, LocalReturnUrl.Sanitize(context.ReturnUri));
             _logger.LogInformation(
-                "{Email} verified by {Scheme} and awaiting the claim code.", normalizedEmail, scheme);
+                "A sign-in verified by {Scheme} is awaiting the claim code.", scheme);
 
             context.HandleResponse();
             context.Response.Redirect($"{ClaimPath}?pending={Uri.EscapeDataString(token)}");
@@ -342,7 +342,7 @@ public sealed class AdminSignInProcessor
         if (!AdminEmailAllowList.IsAllowed(normalizedEmail, config.AllowedEmails))
         {
             _logger.LogWarning(
-                "Refused admin sign-in for {Email} via {Scheme}: not on the allow-list.", normalizedEmail, scheme);
+                "Refused admin sign-in via {Scheme}: the email is not on the allow-list.", scheme);
             return Deny(context, "notallowed");
         }
 
@@ -350,7 +350,8 @@ public sealed class AdminSignInProcessor
             return Deny(context, "subject");
 
         context.Principal = BuildAdminPrincipal(normalizedEmail, scheme, subject);
-        _logger.LogInformation("Admin console sign-in: {Email} via {Scheme}", normalizedEmail, scheme);
+        // The sign-in email is personal data, so the log names only the provider.
+        _logger.LogInformation("Admin console sign-in via {Scheme}", scheme);
         return Task.CompletedTask;
     }
 

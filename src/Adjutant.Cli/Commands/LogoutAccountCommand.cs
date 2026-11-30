@@ -59,7 +59,7 @@ public class LogoutAccountCommand : AsyncCommand<LogoutAccountCommand.Settings>
             var accounts = accountsElement.Deserialize<List<Dictionary<string, JsonElement>>>();
             var account = accounts?.FirstOrDefault(a =>
                 (a.TryGetValue("Id", out var idElem) || a.TryGetValue("id", out idElem)) &&
-                idElem.GetString() == settings.AccountId);
+                AccountConfigJson.AsString(idElem) == settings.AccountId);
 
             if (account == null)
             {
@@ -72,7 +72,7 @@ public class LogoutAccountCommand : AsyncCommand<LogoutAccountCommand.Settings>
                     {
                         if (acc.TryGetValue("id", out var id) || acc.TryGetValue("Id", out id))
                         {
-                            AnsiConsole.MarkupLine($"  - {id.GetString()}");
+                            AnsiConsole.MarkupLine($"  - {AccountConfigJson.AsString(id)}");
                         }
                     }
                 }
@@ -82,11 +82,11 @@ public class LogoutAccountCommand : AsyncCommand<LogoutAccountCommand.Settings>
             // Get account details - support both PascalCase and camelCase
             string? provider = null;
             if (account.TryGetValue("Provider", out var provElem) || account.TryGetValue("provider", out provElem))
-                provider = provElem.GetString();
+                provider = AccountConfigJson.AsString(provElem);
 
             string? displayName = null;
             if (account.TryGetValue("DisplayName", out var nameElem) || account.TryGetValue("displayName", out nameElem))
-                displayName = nameElem.GetString();
+                displayName = AccountConfigJson.AsString(nameElem);
 
             AnsiConsole.MarkupLine($"[dim]Account: {displayName ?? settings.AccountId}[/]");
             AnsiConsole.MarkupLine($"[dim]Provider: {provider}[/]");
@@ -158,29 +158,21 @@ public class LogoutAccountCommand : AsyncCommand<LogoutAccountCommand.Settings>
     /// </summary>
     private bool ClearMicrosoftCredentials(string accountId)
     {
-        var cacheDirectory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Adjutant"
-        );
-        var cacheFileName = $"msal_cache_{accountId}.bin";
-        var cacheFilePath = Path.Combine(cacheDirectory, cacheFileName);
-
-        if (File.Exists(cacheFilePath))
+        try
         {
-            try
-            {
-                File.Delete(cacheFilePath);
-                AnsiConsole.MarkupLine($"[dim]Deleted Microsoft token cache: {cacheFileName}[/]");
-                return true;
-            }
-            catch (Exception ex)
-            {
-                AnsiConsole.MarkupLine($"[red]Failed to delete Microsoft token cache: {ex.Message}[/]");
+            if (!ConfigurationPaths.HasMsalTokenCache(accountId))
                 return false;
-            }
-        }
 
-        return false;
+            // Clears the platform store too: on macOS the tokens are in the Keychain, not the file.
+            ConfigurationPaths.DeleteMsalTokenCache(accountId);
+            AnsiConsole.MarkupLine($"[dim]Deleted Microsoft token cache: {Markup.Escape(Path.GetFileName(ConfigurationPaths.GetMsalCachePath(accountId)))}[/]");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            AnsiConsole.MarkupLine($"[red]Failed to delete Microsoft token cache: {Markup.Escape(ex.Message)}[/]");
+            return false;
+        }
     }
 
     /// <summary>

@@ -106,8 +106,8 @@ public sealed class AdminUserStore : IAdminUserStore
                     LastSeenUtc = now
                 });
                 Save();
-                _logger.LogInformation(
-                    "Admin console first sign-in for {Email} via {Provider}", normalized, provider);
+                // The email is personal data, so the log names only the provider.
+                _logger.LogInformation("Admin console first sign-in of a new user via {Provider}", provider);
                 return AdminSignInResult.FirstSignIn;
             }
 
@@ -121,8 +121,8 @@ public sealed class AdminUserStore : IAdminUserStore
                 !string.Equals(existing.Subject, subject, StringComparison.Ordinal))
             {
                 _logger.LogWarning(
-                    "Refused admin sign-in for {Email}: {Provider} presented a subject that does not " +
-                    "match the one bound at first sign-in.", normalized, provider);
+                    "Refused admin sign-in: {Provider} presented a subject that does not " +
+                    "match the one bound at first sign-in.", provider);
                 return AdminSignInResult.SubjectMismatch;
             }
 
@@ -151,7 +151,7 @@ public sealed class AdminUserStore : IAdminUserStore
 
             _users.RemoveAt(index);
             Save();
-            _logger.LogInformation("Removed admin console user record for {Email}", normalized);
+            _logger.LogInformation("Removed an admin console user record");
             return true;
         }
     }

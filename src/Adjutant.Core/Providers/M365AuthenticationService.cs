@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Adjutant.Core.Services;
 using Microsoft.Identity.Client;
 using Microsoft.Identity.Client.Extensions.Msal;
@@ -11,11 +12,26 @@ namespace Adjutant.Core.Providers;
 public class M365AuthenticationService : IM365AuthenticationService
 {
     private readonly ILogger<M365AuthenticationService> _logger;
-    private readonly Dictionary<string, IPublicClientApplication> _apps = new();
+    private readonly ConcurrentDictionary<string, (IPublicClientApplication App, MsalCacheHelper Cache)> _apps =
+        new(StringComparer.OrdinalIgnoreCase);
 
-    public M365AuthenticationService(ILogger<M365AuthenticationService> logger)
+    public M365AuthenticationService(ILogger<M365AuthenticationService> logger, IAccountRegistry? accountRegistry = null)
     {
         _logger = logger;
+        // The CLI has no account registry; there each command builds its client once.
+        // An account that was removed or reconfigured must not keep its in-memory client.
+        accountRegistry?.OnAccountChanged(ForgetAccount);
+    }
+
+    /// <inheritdoc/>
+    public void ForgetAccount(string accountId)
+    {
+        if (!_apps.TryRemove(accountId, out var entry))
+            return;
+
+        // A call that already holds this client keeps it. Unregistering its cache stops that call
+        // from writing tokens back to the store after the store is cleared.
+        entry.Cache.UnregisterCache(entry.App.UserTokenCache);
     }
 
     /// <inheritdoc/>
@@ -130,23 +146,16 @@ public class M365AuthenticationService : IM365AuthenticationService
     /// <summary>
     /// Get or create an IPublicClientApplication for a specific account
     /// </summary>
-    private async Task<IPublicClientApplication> GetOrCreateAppAsync(
+    internal async Task<IPublicClientApplication> GetOrCreateAppAsync(
         string tenantId,
         string clientId,
         string accountId)
     {
         // Use account ID as cache key
-        if (_apps.TryGetValue(accountId, out var existingApp))
+        if (_apps.TryGetValue(accountId, out var existing))
         {
-            return existingApp;
+            return existing.App;
         }
-
-        // Create cache file name unique to this account
-        var cacheFileName = $"msal_cache_{accountId}.bin";
-        var cacheDirectory = Configuration.ConfigurationPaths.GetDataDirectory();
-
-        // Ensure directory exists
-        Directory.CreateDirectory(cacheDirectory);
 
         // Build MSAL application
         // Use the default redirect URI for desktop/native apps which works for both 
@@ -157,34 +166,16 @@ public class M365AuthenticationService : IM365AuthenticationService
             .WithDefaultRedirectUri()
             .Build();
 
-        // Set up token cache persistence
-        var storagePropertiesBuilder = new StorageCreationPropertiesBuilder(
-            cacheFileName,
-            cacheDirectory);
-
-        // On Linux (containers), use plaintext file storage since there's
-        // no desktop keyring available in headless environments
-        if (OperatingSystem.IsLinux())
-        {
-            storagePropertiesBuilder.WithLinuxUnprotectedFile();
-        }
-        else if (OperatingSystem.IsMacOS())
-        {
-            storagePropertiesBuilder.WithMacKeyChain(
-                // Pre-rename name, kept so existing macOS keychain entries are found.
-                serviceName: "CalendarMcp.MsalCache",
-                accountName: cacheFileName);
-        }
-
-        var storageProperties = storagePropertiesBuilder.Build();
+        // Set up token cache persistence (file, or Keychain on macOS)
+        var storageProperties = M365TokenCacheStorage.CreateProperties(accountId);
 
         var cacheHelper = await MsalCacheHelper.CreateAsync(storageProperties);
         cacheHelper.RegisterCache(app.UserTokenCache);
 
         _logger.LogDebug("Initialized MSAL app for account {AccountId} with cache file {CacheFile}",
-            accountId, cacheFileName);
+            accountId, storageProperties.CacheFileName);
 
-        _apps[accountId] = app;
+        _apps[accountId] = (app, cacheHelper);
         return app;
     }
 }

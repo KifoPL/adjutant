@@ -76,7 +76,7 @@ public class RemoveAccountCommand : AsyncCommand<RemoveAccountCommand.Settings>
             var accounts = accountsElement.Deserialize<List<Dictionary<string, JsonElement>>>();
             var accountIndex = accounts?.FindIndex(a =>
                 (a.TryGetValue("Id", out var idElem) || a.TryGetValue("id", out idElem)) &&
-                idElem.GetString() == settings.AccountId) ?? -1;
+                AccountConfigJson.AsString(idElem) == settings.AccountId) ?? -1;
 
             if (accountIndex < 0 || accounts == null)
             {
@@ -89,7 +89,7 @@ public class RemoveAccountCommand : AsyncCommand<RemoveAccountCommand.Settings>
                     {
                         if (acc.TryGetValue("id", out var id) || acc.TryGetValue("Id", out id))
                         {
-                            AnsiConsole.MarkupLine($"  - {id.GetString()}");
+                            AnsiConsole.MarkupLine($"  - {AccountConfigJson.AsString(id)}");
                         }
                     }
                 }
@@ -97,22 +97,23 @@ public class RemoveAccountCommand : AsyncCommand<RemoveAccountCommand.Settings>
             }
 
             var account = accounts[accountIndex];
+            var owned = TryGetElement(account, out var owner, "Owner", "owner") && owner.ValueKind != JsonValueKind.Null;
 
             // Get account details - support both PascalCase and camelCase
             string? provider = null;
             if (account.TryGetValue("Provider", out var provElem) || account.TryGetValue("provider", out provElem))
-                provider = provElem.GetString();
+                provider = AccountConfigJson.AsString(provElem);
 
             string? displayName = null;
             if (account.TryGetValue("DisplayName", out var nameElem) || account.TryGetValue("displayName", out nameElem))
-                displayName = nameElem.GetString();
+                displayName = AccountConfigJson.AsString(nameElem);
 
             AnsiConsole.MarkupLine($"[dim]Account: {displayName ?? settings.AccountId}[/]");
             AnsiConsole.MarkupLine($"[dim]Provider: {provider}[/]");
             AnsiConsole.WriteLine();
 
             // Check if account is logged in
-            var isLoggedIn = await CheckIfLoggedInAsync(account, settings.AccountId, provider ?? "");
+            var isLoggedIn = !owned && await CheckIfLoggedInAsync(account, settings.AccountId, provider ?? "");
 
             if (isLoggedIn)
             {
@@ -163,6 +164,8 @@ public class RemoveAccountCommand : AsyncCommand<RemoveAccountCommand.Settings>
             AnsiConsole.WriteLine();
 
             // Remove from config and save
+            if (owned)
+                ConfigurationPaths.DeleteAccountCredentialFiles(settings.AccountId);
             await RemoveAccountFromConfigAsync(configPath, root, accounts, accountIndex);
 
             AnsiConsole.MarkupLine($"[green]✓ Successfully removed account '{settings.AccountId}'[/]");
@@ -187,8 +190,7 @@ public class RemoveAccountCommand : AsyncCommand<RemoveAccountCommand.Settings>
                 return false;
             }
 
-            var providerConfig = providerConfigElem.Deserialize<Dictionary<string, string>>()
-                ?? new Dictionary<string, string>();
+            var providerConfig = AccountConfigJson.ReadProviderConfig(providerConfigElem);
 
             if (provider == "google")
             {
@@ -257,24 +259,18 @@ public class RemoveAccountCommand : AsyncCommand<RemoveAccountCommand.Settings>
 
     private void ClearMicrosoftCredentials(string accountId)
     {
-        var cacheDirectory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Adjutant"
-        );
-        var cacheFileName = $"msal_cache_{accountId}.bin";
-        var cacheFilePath = Path.Combine(cacheDirectory, cacheFileName);
-
-        if (File.Exists(cacheFilePath))
+        try
         {
-            try
-            {
-                File.Delete(cacheFilePath);
-                AnsiConsole.MarkupLine($"[dim]Deleted Microsoft token cache: {cacheFileName}[/]");
-            }
-            catch (Exception ex)
-            {
-                AnsiConsole.MarkupLine($"[yellow]Warning: Failed to delete Microsoft token cache: {ex.Message}[/]");
-            }
+            if (!ConfigurationPaths.HasMsalTokenCache(accountId))
+                return;
+
+            // Clears the platform store too: on macOS the tokens are in the Keychain, not the file.
+            ConfigurationPaths.DeleteMsalTokenCache(accountId);
+            AnsiConsole.MarkupLine($"[dim]Deleted Microsoft token cache: {Markup.Escape(Path.GetFileName(ConfigurationPaths.GetMsalCachePath(accountId)))}[/]");
+        }
+        catch (Exception ex)
+        {
+            AnsiConsole.MarkupLine($"[yellow]Warning: Failed to delete Microsoft token cache: {Markup.Escape(ex.Message)}[/]");
         }
     }
 

@@ -52,7 +52,8 @@ public sealed class AdminAuthConfigurationService : IAdminAuthConfigurationServi
             allowedEmails.Add(normalized);
             await WriteAsync(root, ct);
 
-            _logger.LogInformation("Added {Email} to the admin console allow-list", normalized);
+            // The email is personal data, so the log only records that the list changed.
+            _logger.LogInformation("Added an email to the admin console allow-list");
             return true;
         }
         finally
@@ -79,7 +80,7 @@ public sealed class AdminAuthConfigurationService : IAdminAuthConfigurationServi
                 {
                     allowedEmails.RemoveAt(i);
                     await WriteAsync(root, ct);
-                    _logger.LogInformation("Removed {Email} from the admin console allow-list", normalized);
+                    _logger.LogInformation("Removed an email from the admin console allow-list");
                     return true;
                 }
             }

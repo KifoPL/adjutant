@@ -19,7 +19,7 @@ public class IcsProviderService : IIcsProviderService
     private readonly ILogger<IcsProviderService> _logger;
     private readonly IAccountRegistry _accountRegistry;
     private readonly IHttpClientFactory _httpClientFactory;
-    private readonly ConcurrentDictionary<string, CachedIcsData> _cache = new();
+    private readonly ConcurrentDictionary<string, CachedIcsData> _cache = new(StringComparer.OrdinalIgnoreCase);
 
     private const string DefaultCalendarId = "ics-feed";
     private const int DefaultCacheTtlMinutes = 5;
@@ -36,7 +36,11 @@ public class IcsProviderService : IIcsProviderService
         _logger = logger;
         _accountRegistry = accountRegistry;
         _httpClientFactory = httpClientFactory;
+        accountRegistry.OnAccountChanged(Invalidate);
     }
+
+    /// <summary>Drops the cached feed of an account that was removed or reconfigured.</summary>
+    internal void Invalidate(string accountId) => _cache.TryRemove(accountId, out _);
 
     #region ICS Fetching & Caching
 
@@ -58,7 +62,7 @@ public class IcsProviderService : IIcsProviderService
         var cacheTtl = GetCacheTtl(account);
 
         // Check cache
-        if (_cache.TryGetValue(accountId, out var cached) &&
+        if (_cache.TryGetValue(accountId, out var cached) && cached.Account.HasSameConnection(account) &&
             DateTime.UtcNow - cached.FetchedAt < TimeSpan.FromMinutes(cacheTtl))
         {
             _logger.LogDebug("Using cached ICS data for {AccountId}", accountId);
@@ -72,7 +76,7 @@ public class IcsProviderService : IIcsProviderService
             var icsContent = await httpClient.GetStringAsync(icsUrl, cancellationToken);
             var calendar = Calendar.Load(icsContent);
 
-            var newCached = new CachedIcsData(calendar, DateTime.UtcNow);
+            var newCached = new CachedIcsData(calendar, DateTime.UtcNow, account);
             _cache[accountId] = newCached;
 
             _logger.LogInformation("Fetched and cached ICS data for {AccountId} ({EventCount} components)",
@@ -85,7 +89,7 @@ public class IcsProviderService : IIcsProviderService
             _logger.LogWarning(ex, "Failed to fetch ICS data for {AccountId}, falling back to stale cache", accountId);
 
             // Fall back to stale cache if available
-            if (_cache.TryGetValue(accountId, out var stale))
+            if (_cache.TryGetValue(accountId, out var stale) && stale.Account.HasSameConnection(account))
             {
                 _logger.LogInformation("Using stale cached ICS data for {AccountId} (fetched at {FetchedAt})",
                     accountId, stale.FetchedAt);
@@ -575,5 +579,6 @@ public class IcsProviderService : IIcsProviderService
 
     #endregion
 
-    private sealed record CachedIcsData(Calendar Calendar, DateTime FetchedAt);
+    /// <param name="Account">The account definition the feed was fetched for; the entry serves only the same account.</param>
+    private sealed record CachedIcsData(Calendar Calendar, DateTime FetchedAt, AccountInfo Account);
 }

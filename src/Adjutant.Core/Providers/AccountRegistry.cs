@@ -10,7 +10,7 @@ namespace Adjutant.Core.Providers;
 /// In-memory account registry loaded from configuration.
 /// Subscribes to IOptionsMonitor to hot-reload when the config file changes.
 /// </summary>
-public class AccountRegistry : IAccountRegistry, IDisposable
+public class AccountRegistry : IAccountRegistry, IAccountChangeNotifier, IDisposable
 {
     private volatile Dictionary<string, AccountInfo> _accounts;
     private readonly ILogger<AccountRegistry> _logger;
@@ -24,8 +24,43 @@ public class AccountRegistry : IAccountRegistry, IDisposable
         _changeSubscription = configuration.OnChange(config =>
         {
             _logger.LogInformation("Configuration change detected, reloading accounts...");
+            var previous = _accounts;
             _accounts = BuildAccountsDictionary(config);
+            NotifyChangedAccounts(previous, _accounts);
         });
+    }
+
+    /// <inheritdoc/>
+    public event Action<string>? AccountChanged;
+
+    /// <summary>
+    /// Tells providers about each account that the reload removed or changed, so that they drop
+    /// the connections and data cached for it. Another account can then reuse the ID safely.
+    /// </summary>
+    private void NotifyChangedAccounts(Dictionary<string, AccountInfo> previous, Dictionary<string, AccountInfo> current)
+    {
+        var handlers = AccountChanged;
+        if (handlers is null)
+            return;
+
+        foreach (var (accountId, account) in previous)
+        {
+            if (current.TryGetValue(accountId, out var updated) && account.HasSameConnection(updated))
+                continue;
+
+            _logger.LogInformation("Account {AccountId} was removed or reconfigured; dropping its cached provider state", accountId);
+            foreach (var handler in handlers.GetInvocationList().Cast<Action<string>>())
+            {
+                try
+                {
+                    handler(accountId);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Failed to drop cached provider state for account {AccountId}", accountId);
+                }
+            }
+        }
     }
 
     private Dictionary<string, AccountInfo> BuildAccountsDictionary(AdjutantConfiguration config)

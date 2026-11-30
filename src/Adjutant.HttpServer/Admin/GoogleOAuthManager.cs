@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Adjutant.Core.Configuration;
+using Adjutant.Core.Services;
 using Google.Apis.Auth.OAuth2;
 using Google.Apis.Auth.OAuth2.Flows;
 using Google.Apis.Auth.OAuth2.Requests;
@@ -13,16 +14,34 @@ namespace Adjutant.HttpServer.Admin;
 /// Handles generating consent URLs, exchanging authorization codes for tokens,
 /// and storing tokens using the same FileDataStore paths as the CLI.
 /// </summary>
-public class GoogleOAuthManager
+public class GoogleOAuthManager : IPendingSignInCanceller
 {
     private readonly ILogger<GoogleOAuthManager> _logger;
     private readonly ConcurrentDictionary<string, PendingOAuthState> _pendingStates = new();
 
+    // Bumped each time an account's sign-ins are cancelled. A code exchange that started before
+    // the bump does not store its tokens.
+    private readonly ConcurrentDictionary<string, int> _cancellations = new(StringComparer.OrdinalIgnoreCase);
+
     private static readonly string[] Scopes = Adjutant.Core.Constants.GoogleScopes.Default;
 
-    public GoogleOAuthManager(ILogger<GoogleOAuthManager> logger)
+    public GoogleOAuthManager(ILogger<GoogleOAuthManager> logger, IAccountRegistry accountRegistry)
     {
         _logger = logger;
+        // A consent started for a removed or reconfigured account must not store tokens for
+        // whatever account uses the ID next.
+        accountRegistry.OnAccountChanged(CancelPendingSignIns);
+    }
+
+    /// <inheritdoc/>
+    public void CancelPendingSignIns(string accountId)
+    {
+        _cancellations.AddOrUpdate(accountId, 1, (_, count) => count + 1);
+        foreach (var (state, pending) in _pendingStates)
+        {
+            if (string.Equals(pending.AccountId, accountId, StringComparison.OrdinalIgnoreCase))
+                _pendingStates.TryRemove(state, out _);
+        }
     }
 
     /// <summary>
@@ -36,6 +55,7 @@ public class GoogleOAuthManager
         _pendingStates[state] = new PendingOAuthState
         {
             AccountId = accountId,
+            Generation = _cancellations.GetValueOrDefault(accountId),
             ClientId = clientId,
             ClientSecret = clientSecret,
             CreatedAt = DateTimeOffset.UtcNow
@@ -81,6 +101,9 @@ public class GoogleOAuthManager
             redirectUri,
             cancellationToken);
 
+        if (WasCancelled(pending))
+            throw SignInCancelled();
+
         // Store the token using FileDataStore at the same path the CLI uses.
         // FileDataStore names files as "{TypeFullName}-{key}", so key "user" produces
         // "Google.Apis.Auth.OAuth2.Responses.TokenResponse-user" — matching the CLI.
@@ -88,9 +111,24 @@ public class GoogleOAuthManager
         var dataStore = new FileDataStore(credPath, true);
         await dataStore.StoreAsync("user", tokenResponse);
 
+        // A cancel can land between the check above and the write. Credentials are always deleted
+        // after the cancel, so either that delete runs after this write, or this check sees the
+        // cancel and takes the token back out.
+        if (WasCancelled(pending))
+        {
+            await dataStore.DeleteAsync<TokenResponse>("user");
+            throw SignInCancelled();
+        }
+
         _logger.LogInformation("Google OAuth tokens stored for account {AccountId}", pending.AccountId);
         return pending.AccountId;
     }
+
+    private bool WasCancelled(PendingOAuthState pending) =>
+        _cancellations.GetValueOrDefault(pending.AccountId) != pending.Generation;
+
+    private static InvalidOperationException SignInCancelled() =>
+        new("The account was removed, changed or signed out while you were signing in. Start the sign-in again.");
 
     private static GoogleAuthorizationCodeFlow CreateFlow(string clientId, string clientSecret)
     {
@@ -120,6 +158,7 @@ public class GoogleOAuthManager
     private class PendingOAuthState
     {
         public required string AccountId { get; init; }
+        public int Generation { get; init; }
         public required string ClientId { get; init; }
         public required string ClientSecret { get; init; }
         public DateTimeOffset CreatedAt { get; init; }

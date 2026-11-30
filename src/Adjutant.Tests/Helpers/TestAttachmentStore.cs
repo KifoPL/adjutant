@@ -37,6 +37,10 @@ public sealed class TestAttachmentStore : IAttachmentStore
         throw new NotImplementedException("Use Seed in tests.");
     }
 
+    public AttachmentPutResult TryPut(
+        string name, string? contentType, byte[] bytes, out StoredAttachment? stored, string? sourceAccountId = null) =>
+        throw new NotImplementedException("Use Seed in tests.");
+
     public StoredAttachment? TryConsume(string attachmentId)
     {
         ConsumedIds.Add(attachmentId);

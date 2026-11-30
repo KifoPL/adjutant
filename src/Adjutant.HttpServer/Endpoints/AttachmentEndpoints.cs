@@ -110,24 +110,29 @@ public static class AttachmentEndpoints
         await file.CopyToAsync(ms, cancellationToken);
         var bytes = ms.ToArray();
 
-        var stored = store.Put(file.FileName, file.ContentType, bytes);
-        if (stored == null)
+        var result = store.TryPut(file.FileName, file.ContentType, bytes, out var stored);
+        if (result != AttachmentPutResult.Stored || stored is null)
         {
-            // Store rejected: either over per-attachment cap or global cap.
-            // We can't tell which without more API surface; report the more
-            // common one (per-attachment) when the file is itself oversized.
-            logger.LogWarning("Attachment upload rejected: name={Name}, size={Size}", file.FileName, bytes.Length);
-            if (bytes.Length > 10 * 1024 * 1024)
+            logger.LogWarning("Attachment upload rejected ({Reason}): name={Name}, size={Size}", result, file.FileName, bytes.Length);
+            return result switch
             {
-                return Results.Problem(
+                AttachmentPutResult.TooLarge => Results.Problem(
                     title: "Attachment too large",
                     detail: "Each upload must be 10 MB or less.",
-                    statusCode: StatusCodes.Status413PayloadTooLarge);
-            }
-            return Results.Problem(
-                title: "Attachment store full",
-                detail: "Server attachment cache is at capacity. Try again in a few minutes.",
-                statusCode: StatusCodes.Status507InsufficientStorage);
+                    statusCode: StatusCodes.Status413PayloadTooLarge),
+                // 413, not 507 or 429: the limit is this caller's own share, and the server itself
+                // still has room. HTTP clients and resilience handlers retry 429 and 5xx on their
+                // own, which cannot help until the caller sends or deletes attachments, or they expire.
+                AttachmentPutResult.OwnerQuotaFull => Results.Problem(
+                    title: "Attachment quota full",
+                    detail: "Your attachment quota is full. Send or delete attachments you uploaded, " +
+                            "or wait for them to expire, then try again.",
+                    statusCode: StatusCodes.Status413PayloadTooLarge),
+                _ => Results.Problem(
+                    title: "Attachment store full",
+                    detail: "Server attachment cache is at capacity. Try again in a few minutes.",
+                    statusCode: StatusCodes.Status507InsufficientStorage),
+            };
         }
 
         return Results.Created(
