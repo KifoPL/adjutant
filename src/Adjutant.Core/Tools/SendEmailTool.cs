@@ -59,9 +59,10 @@ public sealed class SendEmailTool(
 
         var toJoined = string.Join(", ", to);
 
-        // Recipient addresses are personal data, so the log records only how many there are.
-        logger.LogInformation("Sending email: recipients={RecipientCount}, subject={Subject}, accountId={AccountId}",
-            to.Count, subject, accountId);
+        // Recipient addresses and the subject line are personal data, so the log records only
+        // how many recipients there are.
+        logger.LogInformation("Sending email: recipients={RecipientCount}, accountId={AccountId}",
+            to.Count, accountId);
 
         // Determine which account to use
         Models.AccountInfo account;

@@ -35,8 +35,9 @@ public sealed class CreateEventTool(
         body = ToolGuard.StripCdataWrapper(body);
         ToolGuard.RequireValidRecurrence(recurrence);
 
-        logger.LogInformation("Creating event: subject={Subject}, start={Start}, end={End}, isAllDay={IsAllDay}, recurring={Recurring}, accountId={AccountId}",
-            subject, start, end, isAllDay, !string.IsNullOrWhiteSpace(recurrence), accountId);
+        // The event title is personal data, so it is not logged.
+        logger.LogInformation("Creating event: start={Start}, end={End}, isAllDay={IsAllDay}, recurring={Recurring}, accountId={AccountId}",
+            start, end, isAllDay, !string.IsNullOrWhiteSpace(recurrence), accountId);
 
         if (isAllDay)
             (start, end) = AllDayRange.Normalize(start, end);
