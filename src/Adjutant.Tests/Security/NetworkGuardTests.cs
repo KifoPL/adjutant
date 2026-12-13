@@ -10,6 +10,7 @@ using Adjutant.Tests.Helpers;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Adjutant.Tests.Security;
@@ -22,14 +23,15 @@ namespace Adjutant.Tests.Security;
 public class NetworkGuardTests
 {
     private const string LoopbackBlocked =
-        "Connection to '127.0.0.1' was blocked because it resolves to a private or reserved address (127.0.0.1). " +
-        "To allow it, add \"127.0.0.1\" to Adjutant:Network:AllowedPrivateHosts.";
+        "Connection blocked: the host resolves to a private or reserved address. " +
+        "To allow it, add the host to Adjutant:Network:AllowedPrivateHosts. Host: '127.0.0.1'.";
 
     [TestMethod]
     [DataRow("160.79.104.10")]
     [DataRow("8.8.8.8")]
     [DataRow("2606:4700::1")]
     [DataRow("2001:4860:4860::8888", DisplayName = "2001:4860::/32 is not Teredo")]
+    [DataRow("2001:200::1", DisplayName = "2001:200::/23 is allocated, not an IETF assignment")]
     [DataRow("::ffff:8.8.8.8")]
     [DataRow("64:ff9b::8.8.8.8", DisplayName = "NAT64 to a public IPv4")]
     public void PublicAddresses_AreAllowed(string address) =>
@@ -57,7 +59,13 @@ public class NetworkGuardTests
     [DataRow("64:ff9b:1::1", DisplayName = "local-use NAT64")]
     [DataRow("2002:c0a8:101::1", DisplayName = "6to4")]
     [DataRow("2001:0:4136:e378::1", DisplayName = "Teredo")]
+    [DataRow("2001:2::1", DisplayName = "benchmarking")]
+    [DataRow("2001:20::1", DisplayName = "ORCHIDv2")]
     [DataRow("2001:db8::1")]
+    [DataRow("100::1", DisplayName = "discard-only")]
+    [DataRow("3fff::1", DisplayName = "documentation (3fff::/20)")]
+    [DataRow("5f00::1", DisplayName = "SRv6 SIDs")]
+    [DataRow("192.88.99.1", DisplayName = "6to4 relay anycast")]
     [DataRow("fd00::1")]
     [DataRow("fe80::1")]
     [DataRow("fec0::1")]
@@ -108,18 +116,63 @@ public class NetworkGuardTests
     }
 
     [TestMethod]
-    public async Task Connect_WithSuggestionOff_DoesNotNameTheSetting()
+    public async Task Connect_Blocked_LogsTheResolvedAddressesButLeavesThemOutOfTheMessage()
     {
+        // A user who can set an account's host must not learn what an internal name resolves to.
+        var logger = new ListLogger();
+
         var ex = await Assert.ThrowsExactlyAsync<ProviderOperationException>(() =>
-            NetworkGuard.ConnectAsync("127.0.0.1", 1, [], CancellationToken.None, suggestAllowing: false));
-        StringAssert.Contains(ex.Message, "was blocked");
-        Assert.IsFalse(ex.Message.Contains("AllowedPrivateHosts"), ex.Message);
+            NetworkGuard.ConnectAsync("localhost", 1, [], CancellationToken.None, logger: logger));
+
+        Assert.IsFalse(ex.Message.Contains("127.0.0.1") || ex.Message.Contains("::1"), ex.Message);
+        StringAssert.Contains(ex.Message, "'localhost'");
+        Assert.AreEqual(1, logger.Messages.Count);
+        StringAssert.Contains(logger.Messages[0], "localhost");
+        Assert.IsTrue(logger.Messages[0].Contains("127.0.0.1") || logger.Messages[0].Contains("::1"), logger.Messages[0]);
     }
 
     [TestMethod]
-    public async Task UnsubscribeClient_BlocksPrivateHost_WithoutNamingTheSetting()
+    public void BlockedMessage_WithALongHost_StillNamesTheSettingAfterTruncation()
     {
-        using var services = new ServiceCollection().AddLogging().AddAdjutantCore().BuildServiceProvider();
+        // Error details are capped at 300 characters; the setting must survive the cap.
+        var host = string.Join('.', Enumerable.Repeat(new string('a', 60), 4)) + ".lan";
+
+        var message = ProviderErrorFormatter.Format(new ProviderOperationException(NetworkGuard.BlockedMessage(host, canAllow: true)));
+
+        StringAssert.Contains(message, "Adjutant:Network:AllowedPrivateHosts");
+    }
+
+    [TestMethod]
+    public async Task Connect_PastTheTimeout_ThrowsTimeoutException()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+
+        await Assert.ThrowsExactlyAsync<TimeoutException>(() =>
+            NetworkGuard.ConnectAsync("127.0.0.1", port, ["127.0.0.1"], CancellationToken.None, TimeSpan.Zero));
+    }
+
+    [TestMethod]
+    public async Task Connect_CancelledByTheCaller_StaysCancelled()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            NetworkGuard.ConnectAsync("127.0.0.1", port, ["127.0.0.1"], cancelled.Token, TimeSpan.FromMinutes(1)));
+    }
+
+    [TestMethod]
+    public async Task UnsubscribeClient_IgnoresTheAllowList()
+    {
+        // The sender picks the unsubscribe URL, so the operator's private hosts stay out of reach.
+        using var services = new ServiceCollection().AddLogging().AddAdjutantCore()
+            .Configure<AdjutantConfiguration>(c => c.Network.AllowedPrivateHosts.Add("127.0.0.1"))
+            .BuildServiceProvider();
         var http = services.GetRequiredService<IHttpClientFactory>().CreateClient("Unsubscribe");
 
         var ex = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => http.PostAsync("https://127.0.0.1:1/u", null));
@@ -235,5 +288,17 @@ public class NetworkGuardTests
             new PasswordProtector(new EphemeralDataProtectionProvider()),
             configuration,
             NullLogger<ImapProviderService>.Instance);
+    }
+
+    private sealed class ListLogger : ILogger
+    {
+        public List<string> Messages { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Messages.Add(formatter(state, exception));
     }
 }

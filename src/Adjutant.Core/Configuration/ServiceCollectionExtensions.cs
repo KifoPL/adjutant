@@ -7,6 +7,7 @@ using Adjutant.Core.Tools;
 using Adjutant.Core.Utilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Adjutant.Core.Configuration;
@@ -70,11 +71,13 @@ public static class ServiceCollectionExtensions
                 return handler;
             });
 
-        // Register HttpClient for unsubscribe requests
+        // Register HttpClient for unsubscribe requests. The email's sender picks this URL, so it
+        // stays public-only: the allowlist is for the operator's own servers, and a sender must
+        // not reach them.
         services.AddHttpClient("Unsubscribe", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(10);
-        }).ConfigurePrimaryHttpMessageHandler(sp => GuardedHandler(sp, suggestAllowing: false)); // the sender picks this URL
+        }).ConfigurePrimaryHttpMessageHandler(sp => NetworkGuard.CreateHandler(() => null, GuardLogger(sp)));
 
         // Register unsubscribe executor
         services.AddSingleton<UnsubscribeExecutor>();
@@ -129,9 +132,12 @@ public static class ServiceCollectionExtensions
         return services;
     }
 
-    private static SocketsHttpHandler GuardedHandler(IServiceProvider services, bool suggestAllowing = true)
+    private static SocketsHttpHandler GuardedHandler(IServiceProvider services)
     {
         var configuration = services.GetRequiredService<IOptionsMonitor<AdjutantConfiguration>>();
-        return NetworkGuard.CreateHandler(() => configuration.CurrentValue.Network.AllowedPrivateHosts, suggestAllowing);
+        return NetworkGuard.CreateHandler(() => configuration.CurrentValue.Network.AllowedPrivateHosts, GuardLogger(services));
     }
+
+    private static ILogger GuardLogger(IServiceProvider services) =>
+        services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(NetworkGuard).FullName!);
 }

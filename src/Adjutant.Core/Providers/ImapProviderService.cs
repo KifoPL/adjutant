@@ -225,11 +225,15 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
 
     /// <summary>
     /// Connects through the SSRF guard (<see cref="NetworkGuard"/>). MailKit gets the host name
-    /// too, so TLS still validates the certificate against it.
+    /// too, so TLS still validates the certificate against it. MailKit applies its
+    /// <see cref="MailService.Timeout"/> only to connections it opens itself, so the guard gets the
+    /// same limit; without it, an address that never answers holds the account's connection gate.
     /// </summary>
     private async Task ConnectGuardedAsync(MailService client, string host, int port, CancellationToken ct)
     {
-        var socket = await NetworkGuard.ConnectAsync(host, port, _configuration.CurrentValue.Network.AllowedPrivateHosts, ct);
+        TimeSpan? timeout = client.Timeout > 0 ? TimeSpan.FromMilliseconds(client.Timeout) : null;
+        var socket = await NetworkGuard.ConnectAsync(
+            host, port, _configuration.CurrentValue.Network.AllowedPrivateHosts, ct, timeout, _logger);
         try
         {
             await client.ConnectAsync(socket, host, port, SecureSocketOptions.Auto, ct);

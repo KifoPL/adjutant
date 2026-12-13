@@ -986,10 +986,11 @@ minute per key. Neither is configurable today. See
 Adjutant connects only to public addresses by default. This applies to the CalDAV/CardDAV, ICS,
 Exchange (EWS), IMAP and SMTP servers of your accounts, and to one-click unsubscribe links. If a
 host resolves to a loopback, private, link-local, carrier-grade NAT (Tailscale) or other reserved
-address, the connection fails with a message like this:
+address, the connection fails with a message like this (the server log records the addresses the
+host resolved to):
 
 ```text
-Connection to 'nextcloud.lan' was blocked because it resolves to a private or reserved address (192.168.1.5). To allow it, add "nextcloud.lan" to Adjutant:Network:AllowedPrivateHosts.
+Connection blocked: the host resolves to a private or reserved address. To allow it, add the host to Adjutant:Network:AllowedPrivateHosts. Host: 'nextcloud.lan'.
 ```
 
 To use a server on your own network, add it to `Adjutant:Network:AllowedPrivateHosts`:
@@ -1017,7 +1018,8 @@ The server reads the list on each new connection, so a change applies to new con
 restart. Removing an entry does not close open connections. An open IMAP or SMTP connection stays
 until the account changes or the server restarts. The
 guarded connections do not use an HTTP proxy, because the guard must check the real target. The
-OAuth client metadata fetch always stays public-only. The CLI probe commands
+OAuth client metadata fetch and one-click unsubscribe links always stay public-only, because an
+outside party picks those URLs. The CLI probe commands
 (`add-*-account`, `test-account`) do not use the guard. See
 [Security](security.md#outbound-connections-ssrf).
 

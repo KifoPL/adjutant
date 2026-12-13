@@ -378,8 +378,12 @@ public addresses:
   check the proxy's address, not the target's.
 - **Allowlist.** To use a server on your own network, add its host name, IP address or CIDR
   network to `Adjutant:Network:AllowedPrivateHosts`
-  (see [Configuration](configuration.md#private-network-hosts)). Unsubscribe links use the same
-  list. Keep the list short: each entry is also reachable through an unsubscribe link.
+  (see [Configuration](configuration.md#private-network-hosts)). Any user who can set an
+  account's host can reach the hosts on the list, so keep it short.
+- **Unsubscribe links.** The email's sender picks the URL, so these requests are always
+  public-only. The allowlist does not apply to them.
+- **Error messages.** A blocked connection reports the host name, not the addresses it resolved
+  to, so a user can't map internal names to addresses. The server log records the addresses.
 - **OAuth client metadata.** The fetch of a `client_id` metadata document is always public-only.
   The allowlist does not apply to it.
 - **Not covered.** The CLI probe commands (`add-*-account`, `test-account`) run as the local

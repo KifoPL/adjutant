@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using Adjutant.Core.Services;
+using Microsoft.Extensions.Logging;
 
 namespace Adjutant.Core.Security;
 
@@ -29,14 +30,18 @@ public static class NetworkGuard
         IPNetwork.Parse("192.0.2.0/24"),
         IPNetwork.Parse("192.168.0.0/16"),
         IPNetwork.Parse("198.18.0.0/15"),
+        IPNetwork.Parse("192.88.99.0/24"), // deprecated 6to4 relay anycast
         IPNetwork.Parse("198.51.100.0/24"),
         IPNetwork.Parse("203.0.113.0/24"),
         IPNetwork.Parse("224.0.0.0/3"), // multicast and reserved, up to 255.255.255.255
         IPNetwork.Parse("::/96"), // unspecified, loopback and IPv4-compatible
         IPNetwork.Parse("64:ff9b:1::/48"),
-        IPNetwork.Parse("2001::/32"), // Teredo
+        IPNetwork.Parse("100::/64"), // discard-only
+        IPNetwork.Parse("2001::/23"), // IETF protocol assignments: Teredo, benchmarking, ORCHID and others
         IPNetwork.Parse("2001:db8::/32"),
         IPNetwork.Parse("2002::/16"), // 6to4
+        IPNetwork.Parse("3fff::/20"), // documentation
+        IPNetwork.Parse("5f00::/16"), // SRv6 segment identifiers
         IPNetwork.Parse("fc00::/7"),
         IPNetwork.Parse("fe80::/10"),
         IPNetwork.Parse("fec0::/10"),
@@ -57,43 +62,63 @@ public static class NetworkGuard
     /// <summary>
     /// Resolves <paramref name="host"/> and connects a TCP socket to an allowed address.
     /// <paramref name="allowedPrivateHosts"/> holds host names, IP addresses and CIDR networks
-    /// that may be private; null means public addresses only. <paramref name="suggestAllowing"/> adds the
-    /// setting name to the blocked message; turn it off where an untrusted party picks the host. Throws
-    /// <see cref="ProviderOperationException"/> when no resolved address is allowed.
+    /// that may be private; null means public addresses only, for hosts an untrusted party picks.
+    /// <paramref name="timeout"/> bounds the lookup and the connection together; it throws
+    /// <see cref="TimeoutException"/> on expiry, and the caller's cancellation still throws
+    /// <see cref="OperationCanceledException"/>. Throws <see cref="ProviderOperationException"/> when
+    /// no resolved address is allowed. The message goes to the client, so it leaves out the resolved
+    /// addresses; <paramref name="logger"/> records them for the operator.
     /// </summary>
     public static async Task<Socket> ConnectAsync(
         string host, int port, IReadOnlyCollection<string>? allowedPrivateHosts, CancellationToken cancellationToken,
-        bool suggestAllowing = true)
+        TimeSpan? timeout = null, ILogger? logger = null)
     {
-        var addresses = await Dns.GetHostAddressesAsync(host, cancellationToken);
-        var allowed = addresses.Where(a => IsAllowed(host, a, allowedPrivateHosts)).ToArray();
-        if (allowed.Length == 0)
-            throw new ProviderOperationException(BlockedMessage(host, addresses, allowedPrivateHosts is not null && suggestAllowing));
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (timeout is { } limit)
+            deadline.CancelAfter(limit);
 
-        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
         try
         {
-            await socket.ConnectAsync(allowed, port, cancellationToken);
-            return socket;
+            var addresses = await Dns.GetHostAddressesAsync(host, deadline.Token);
+            var allowed = addresses.Where(a => IsAllowed(host, a, allowedPrivateHosts)).ToArray();
+            if (allowed.Length == 0)
+            {
+                logger?.LogWarning(
+                    "Blocked a connection to {Host}: it resolves only to non-public addresses ({Addresses})",
+                    host, string.Join(", ", addresses.Distinct()));
+                throw new ProviderOperationException(BlockedMessage(host, canAllow: allowedPrivateHosts is not null));
+            }
+
+            var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                await socket.ConnectAsync(allowed, port, deadline.Token);
+                return socket;
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
         }
-        catch
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            socket.Dispose();
-            throw;
+            throw new TimeoutException($"Connecting to '{host}' timed out.");
         }
     }
 
     /// <summary>
     /// An HTTP handler that connects only through <see cref="ConnectAsync"/>.
-    /// <paramref name="allowedPrivateHosts"/> is read on each new connection, so a changed setting applies to new connections.
+    /// <paramref name="allowedPrivateHosts"/> is read on each new connection, so a changed setting
+    /// applies to new connections. Return null from it for URLs an untrusted party picks.
     /// </summary>
     public static SocketsHttpHandler CreateHandler(
-        Func<IReadOnlyCollection<string>?> allowedPrivateHosts, bool suggestAllowing = true) => new()
+        Func<IReadOnlyCollection<string>?> allowedPrivateHosts, ILogger? logger = null) => new()
     {
         // Through a proxy the callback would check the proxy's address, not the target's.
         UseProxy = false,
         ConnectCallback = async (context, cancellationToken) => new NetworkStream(
-            await ConnectAsync(context.DnsEndPoint.Host, context.DnsEndPoint.Port, allowedPrivateHosts(), cancellationToken, suggestAllowing),
+            await ConnectAsync(context.DnsEndPoint.Host, context.DnsEndPoint.Port, allowedPrivateHosts(), cancellationToken, logger: logger),
             ownsSocket: true),
     };
 
@@ -121,12 +146,13 @@ public static class NetworkGuard
         return false;
     }
 
-    private static string BlockedMessage(string host, IPAddress[] addresses, bool canAllow)
-    {
-        var resolved = string.Join(", ", addresses.Distinct());
-        return canAllow
-            ? $"Connection to '{host}' was blocked because it resolves to a private or reserved address ({resolved}). " +
-              $"To allow it, add \"{host}\" to {AllowedPrivateHostsSetting}."
-            : $"Connection to '{host}' was blocked because it doesn't resolve to a public address ({resolved}).";
-    }
+    /// <summary>
+    /// The client-facing refusal. The setting comes before the host name: error details are capped
+    /// in length, and a long host name must not cut the remedy off.
+    /// </summary>
+    internal static string BlockedMessage(string host, bool canAllow) =>
+        canAllow
+            ? "Connection blocked: the host resolves to a private or reserved address. " +
+              $"To allow it, add the host to {AllowedPrivateHostsSetting}. Host: '{host}'."
+            : $"Connection to '{host}' was blocked because it doesn't resolve to a public address.";
 }
