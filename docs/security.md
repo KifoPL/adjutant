@@ -360,6 +360,35 @@ Full flag reference: [Account Permissions](configuration.md#account-permissions)
 - Different FileDataStore directories per account
 - No shared authentication state
 
+## Outbound Connections (SSRF)
+
+Account settings and email headers contain URLs and host names that the server connects to. An
+admin-console user, or a sender whose unsubscribe link an agent follows, could point one at the
+server's own network (server-side request forgery). To stop this, the server connects only to
+public addresses:
+
+- **Where.** CalDAV/CardDAV, ICS, Exchange (EWS), IMAP, SMTP and one-click unsubscribe requests.
+  Each redirect hop gets the same check.
+- **How.** The guard resolves the host, removes loopback, private, link-local, carrier-grade NAT,
+  multicast, documentation and other reserved addresses, and connects only to what is left. IPv6
+  transition ranges that can reach IPv4 private ranges (NAT64, 6to4, Teredo, IPv4-compatible) are
+  blocked too. The check runs on the resolved address at connect time, so DNS rebinding can't get
+  around it.
+- **No proxy.** The guarded HTTP clients ignore proxy settings. Through a proxy, the guard would
+  check the proxy's address, not the target's.
+- **Allowlist.** To use a server on your own network, add its host name, IP address or CIDR
+  network to `Adjutant:Network:AllowedPrivateHosts`
+  (see [Configuration](configuration.md#private-network-hosts)). Any user who can set an
+  account's host can reach the hosts on the list, so keep it short.
+- **Unsubscribe links.** The email's sender picks the URL, so these requests are always
+  public-only. The allowlist does not apply to them.
+- **Error messages.** A blocked connection reports the host name, not the addresses it resolved
+  to, so a user can't map internal names to addresses. The server log records the addresses.
+- **OAuth client metadata.** The fetch of a `client_id` metadata document is always public-only.
+  The allowlist does not apply to it.
+- **Not covered.** The CLI probe commands (`add-*-account`, `test-account`) run as the local
+  operator and connect directly.
+
 ## Configuration Security
 
 ### Sensitive Data Storage
