@@ -77,4 +77,25 @@ public class M365AuthenticationServiceTests
         Assert.AreNotSame(oldClient, newClient);
         Assert.AreEqual("other@example.com", (await newClient.GetAccountsAsync()).Single().Username);
     }
+
+    [TestMethod]
+    public async Task ClearWaitsForAnInFlightCacheWrite()
+    {
+        var props = M365TokenCacheStorage.CreateProperties(AccountId);
+        var storage = Storage.Create(props);
+        Task clear;
+
+        // MSAL holds this lock from BeforeAccess to the write in AfterAccess.
+        using (new CrossPlatLock(props.CacheFilePath + ".lockfile", props.LockRetryDelay, props.LockRetryCount))
+        {
+            clear = Task.Run(() => M365TokenCacheStorage.Clear(AccountId));
+            await Task.Delay(TimeSpan.FromSeconds(1));
+            Assert.IsFalse(clear.IsCompleted, "Clear must wait while a cache write holds the lock.");
+
+            storage.WriteData(Encoding.UTF8.GetBytes(CacheWithAnAccount));
+        }
+
+        await clear.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.IsFalse(M365TokenCacheStorage.HasData(AccountId), "The late write must not survive the clear.");
+    }
 }

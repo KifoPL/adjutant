@@ -168,8 +168,8 @@ public class M365ProviderService : IM365ProviderService
             // KQL syntax: "subject:query OR body:query" or just the query for all fields
             var searchQuery = query;
             
-            _logger.LogDebug("Searching M365 emails with query: {Query}, fromDate: {FromDate}, toDate: {ToDate}", 
-                searchQuery, fromDate, toDate);
+            _logger.LogDebug("Searching M365 emails with queryLength: {QueryLength}, fromDate: {FromDate}, toDate: {ToDate}", 
+                searchQuery.Length, fromDate, toDate);
 
             // $orderby is not supported with $search — sort client-side instead. Request more
             // results when dates are filtered client-side.
@@ -228,13 +228,13 @@ public class M365ProviderService : IM365ProviderService
                 }
             }
 
-            _logger.LogInformation("Search returned {Count} emails from M365 account {AccountId} for query '{Query}'",
-                result.Count, accountId, query);
+            _logger.LogInformation("Search returned {Count} emails from M365 account {AccountId} for a query of {QueryLength} chars",
+                result.Count, accountId, query.Length);
             return result.OrderByDescending(e => e.ReceivedDateTime);
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Error searching emails from M365 account {AccountId} with query '{Query}'", accountId, query);
+            _logger.LogError(ex, "Error searching emails from M365 account {AccountId} with a query of {QueryLength} chars", accountId, query.Length);
             throw;
         }
     }
@@ -1165,13 +1165,13 @@ public class M365ProviderService : IM365ProviderService
                 }
             }
 
-            _logger.LogInformation("Search returned {Count} contacts from M365 account {AccountId} for query '{Query}'",
-                result.Count, accountId, query);
+            _logger.LogInformation("Search returned {Count} contacts from M365 account {AccountId} for a query of {QueryLength} chars",
+                result.Count, accountId, query.Length);
             return result;
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Error searching contacts from M365 account {AccountId} with query '{Query}'", accountId, query);
+            _logger.LogError(ex, "Error searching contacts from M365 account {AccountId} with a query of {QueryLength} chars", accountId, query.Length);
             throw;
         }
     }

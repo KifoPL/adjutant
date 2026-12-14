@@ -177,7 +177,7 @@ public sealed class UnsubscribeFromEmailTool(
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Error sending mailto unsubscribe for {MailtoUrl}", info.MailtoUrl);
+            logger.LogError(ex, "Error sending mailto unsubscribe for account {AccountId}", account.Id);
             return new Models.UnsubscribeResult
             {
                 Success = false,

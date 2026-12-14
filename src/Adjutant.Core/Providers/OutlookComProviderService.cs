@@ -147,8 +147,8 @@ public class OutlookComProviderService : IOutlookComProviderService
             // Microsoft Graph $search and $filter cannot be combined on messages.
             // Use $search for text search, filter client-side for dates.
             
-            _logger.LogDebug("Searching Outlook.com emails with query: {Query}, fromDate: {FromDate}, toDate: {ToDate}", 
-                query, fromDate, toDate);
+            _logger.LogDebug("Searching Outlook.com emails with queryLength: {QueryLength}, fromDate: {FromDate}, toDate: {ToDate}", 
+                query.Length, fromDate, toDate);
 
             // $orderby is not supported with $search — sort client-side instead. Request more
             // results when dates are filtered client-side.
@@ -206,13 +206,13 @@ public class OutlookComProviderService : IOutlookComProviderService
                 }
             }
 
-            _logger.LogInformation("Search returned {Count} emails from Outlook.com account {AccountId} for query '{Query}'",
-                result.Count, accountId, query);
+            _logger.LogInformation("Search returned {Count} emails from Outlook.com account {AccountId} for a query of {QueryLength} chars",
+                result.Count, accountId, query.Length);
             return result.OrderByDescending(e => e.ReceivedDateTime);
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Error searching emails from Outlook.com account {AccountId} with query '{Query}'", accountId, query);
+            _logger.LogError(ex, "Error searching emails from Outlook.com account {AccountId} with a query of {QueryLength} chars", accountId, query.Length);
             throw;
         }
     }
@@ -1134,13 +1134,13 @@ public class OutlookComProviderService : IOutlookComProviderService
                 }
             }
 
-            _logger.LogInformation("Search returned {Count} contacts from Outlook.com account {AccountId} for query '{Query}'",
-                result.Count, accountId, query);
+            _logger.LogInformation("Search returned {Count} contacts from Outlook.com account {AccountId} for a query of {QueryLength} chars",
+                result.Count, accountId, query.Length);
             return result;
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Error searching contacts from Outlook.com account {AccountId} with query '{Query}'", accountId, query);
+            _logger.LogError(ex, "Error searching contacts from Outlook.com account {AccountId} with a query of {QueryLength} chars", accountId, query.Length);
             throw;
         }
     }
