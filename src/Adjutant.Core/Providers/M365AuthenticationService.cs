@@ -30,7 +30,9 @@ public class M365AuthenticationService : IM365AuthenticationService
             return;
 
         // A call that already holds this client keeps it. Unregistering its cache stops that call
-        // from writing tokens back to the store after the store is cleared.
+        // from writing tokens back to the store after the store is cleared. The lock lets a write
+        // in progress finish first; removing its callbacks mid-write would never release the lock.
+        using var _ = M365TokenCacheStorage.Lock(accountId);
         entry.Cache.UnregisterCache(entry.App.UserTokenCache);
     }
 

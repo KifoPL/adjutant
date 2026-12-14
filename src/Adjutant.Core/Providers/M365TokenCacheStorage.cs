@@ -49,9 +49,15 @@ internal static class M365TokenCacheStorage
     /// </summary>
     public static void Clear(string accountId)
     {
+        using var _ = Lock(accountId);
+        Storage.Create(CreateProperties(accountId)).Clear(ignoreExceptions: false);
+    }
+
+    /// <summary>Takes the cross-process lock that MSAL holds while it reads and writes the cache.</summary>
+    internal static CrossPlatLock Lock(string accountId)
+    {
         var props = CreateProperties(accountId);
         // The same lock file as MsalCacheHelper uses (its own lock factory is private in 4.66.2).
-        using var _ = new CrossPlatLock(props.CacheFilePath + ".lockfile", props.LockRetryDelay, props.LockRetryCount);
-        Storage.Create(props).Clear(ignoreExceptions: false);
+        return new CrossPlatLock(props.CacheFilePath + ".lockfile", props.LockRetryDelay, props.LockRetryCount);
     }
 }

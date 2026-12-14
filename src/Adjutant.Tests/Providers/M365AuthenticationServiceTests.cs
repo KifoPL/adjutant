@@ -81,12 +81,11 @@ public class M365AuthenticationServiceTests
     [TestMethod]
     public async Task ClearWaitsForAnInFlightCacheWrite()
     {
-        var props = M365TokenCacheStorage.CreateProperties(AccountId);
-        var storage = Storage.Create(props);
+        var storage = Storage.Create(M365TokenCacheStorage.CreateProperties(AccountId));
         Task clear;
 
         // MSAL holds this lock from BeforeAccess to the write in AfterAccess.
-        using (new CrossPlatLock(props.CacheFilePath + ".lockfile", props.LockRetryDelay, props.LockRetryCount))
+        using (M365TokenCacheStorage.Lock(AccountId))
         {
             clear = Task.Run(() => M365TokenCacheStorage.Clear(AccountId));
             await Task.Delay(TimeSpan.FromSeconds(1));
@@ -97,5 +96,24 @@ public class M365AuthenticationServiceTests
 
         await clear.WaitAsync(TimeSpan.FromSeconds(30));
         Assert.IsFalse(M365TokenCacheStorage.HasData(AccountId), "The late write must not survive the clear.");
+    }
+
+    [TestMethod]
+    public async Task ForgetAccountWaitsForAnInFlightCacheWrite()
+    {
+        var service = new M365AuthenticationService(NullLogger<M365AuthenticationService>.Instance);
+        await service.GetOrCreateAppAsync("utid", ClientId, AccountId);
+        Task forget;
+
+        // Unregistering mid-write would drop the AfterAccess callback that releases MSAL's lock.
+        using (M365TokenCacheStorage.Lock(AccountId))
+        {
+            forget = Task.Run(() => service.ForgetAccount(AccountId));
+            await Task.Delay(TimeSpan.FromSeconds(1));
+            Assert.IsFalse(forget.IsCompleted, "ForgetAccount must wait while a cache write holds the lock.");
+        }
+
+        await forget.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.IsTrue(forget.IsCompletedSuccessfully);
     }
 }
