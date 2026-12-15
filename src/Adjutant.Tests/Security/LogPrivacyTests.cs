@@ -12,7 +12,7 @@ public class LogPrivacyTests
     private static readonly Regex LogCall = new(@"\bLog(Trace|Debug|Information|Warning|Error|Critical)\(");
     private static readonly Regex StringLiteral = new(@"""((?:[^""\\]|\\.)*)""");
     private static readonly Regex ForbiddenPlaceholder = new(
-        @"\{(Query|SearchQuery|Subject|DisplayName|MailtoUrl|FileName|Email|EmailAddress|Recipient|Recipients|To|From|Body|Topics)\}");
+        @"\{(Query|SearchQuery|Subject|DisplayName|MailtoUrl|FileName|Email|EmailAddress|Recipient|Recipients|To|From|Body|Topics|Comment)(?:[,:][^}]*)?\}");
 
     [TestMethod]
     public void LogTemplatesHaveNoPersonalDataPlaceholders()

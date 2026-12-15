@@ -116,4 +116,30 @@ public class M365AuthenticationServiceTests
         await forget.WaitAsync(TimeSpan.FromSeconds(30));
         Assert.IsTrue(forget.IsCompletedSuccessfully);
     }
+
+    [TestMethod]
+    public async Task ACacheAccessWaitingForTheLockDuringForgetStillReleasesIt()
+    {
+        var service = new M365AuthenticationService(NullLogger<M365AuthenticationService>.Instance);
+        var storage = Storage.Create(M365TokenCacheStorage.CreateProperties(AccountId));
+        storage.WriteData(Encoding.UTF8.GetBytes(CacheWithAnAccount));
+        var oldClient = await service.GetOrCreateAppAsync("utid", ClientId, AccountId);
+        Task read, forget;
+
+        // A cache access is waiting for the lock in BeforeAccess when ForgetAccount runs. Whichever
+        // of the two gets the lock first, the access must release it when it ends, or the clear
+        // after ForgetAccount waits for a lock that nobody releases.
+        using (M365TokenCacheStorage.Lock(AccountId))
+        {
+            read = Task.Run(() => oldClient.GetAccountsAsync());
+            await Task.Delay(TimeSpan.FromMilliseconds(500));
+            forget = Task.Run(() => service.ForgetAccount(AccountId));
+            await Task.Delay(TimeSpan.FromMilliseconds(500));
+        }
+
+        await Task.WhenAll(read, forget).WaitAsync(TimeSpan.FromSeconds(30));
+        var clear = Task.Run(() => M365TokenCacheStorage.Clear(AccountId));
+        await clear.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.IsFalse(M365TokenCacheStorage.HasData(AccountId));
+    }
 }

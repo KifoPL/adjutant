@@ -1043,7 +1043,7 @@ public class GoogleProviderService : IGoogleProviderService
             // Note: Google Calendar doesn't support comments like Microsoft Graph, so we just log it
             if (!string.IsNullOrEmpty(comment))
             {
-                _logger.LogInformation("Response comment (not sent to organizer): {Comment}", comment);
+                _logger.LogInformation("Response comment of {CommentLength} chars not sent: Google Calendar has no RSVP comments", comment.Length);
             }
 
             // Update the event with the new response

@@ -57,7 +57,7 @@ internal static class M365TokenCacheStorage
     internal static CrossPlatLock Lock(string accountId)
     {
         var props = CreateProperties(accountId);
-        // The same lock file as MsalCacheHelper uses (its own lock factory is private in 4.66.2).
+        // The same lock file as MsalCacheHelper uses (its lock factory is private in 4.66.2), so the CLI and any other process that uses the helper share it.
         return new CrossPlatLock(props.CacheFilePath + ".lockfile", props.LockRetryDelay, props.LockRetryCount);
     }
 }
