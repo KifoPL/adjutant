@@ -1,0 +1,253 @@
+using Adjutant.Auth;
+using Adjutant.Core.Configuration;
+using Adjutant.Core.Security;
+using Adjutant.HttpServer.BlazorAdmin;
+using Adjutant.Tests.Helpers;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Adjutant.Tests.BlazorAdmin;
+
+/// <summary>
+/// User management on the Users page: only an instance administrator may change users, the
+/// last administrator who can sign in cannot be removed while token login is off, and removing
+/// a user revokes their credentials.
+/// </summary>
+[TestClass]
+public class ConsoleUsersTests
+{
+    private const string AdminEmail = "admin@example.com";
+    private const string MemberEmail = "member@example.com";
+
+    private static readonly ConsoleActor Admin = new(AdminEmail, UserRole.InstanceAdmin, false);
+    private static readonly ConsoleActor Member = new(MemberEmail, UserRole.Member, false);
+
+    private string _directory = "";
+    private AdminUserStore _users = null!;
+    private TestOptionsMonitor<AdminAuthConfiguration> _config = null!;
+    private FakeAllowList _allowList = null!;
+    private FakeRevoker _revoker = null!;
+    private ConsoleUsers _consoleUsers = null!;
+
+    [TestInitialize]
+    public void Setup()
+    {
+        _directory = Path.Combine(Path.GetTempPath(), "adjutant-consoleusers", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_directory);
+        _users = new AdminUserStore(NullLogger<AdminUserStore>.Instance, Path.Combine(_directory, "admin-users.json"));
+        _users.MigrateRoles([]);
+        _config = new TestOptionsMonitor<AdminAuthConfiguration>(Config([AdminEmail, MemberEmail], false));
+        _allowList = new FakeAllowList(_config);
+        _revoker = new FakeRevoker();
+        _consoleUsers = new ConsoleUsers(_users, _allowList, _config, _revoker,
+            new ConsoleAudit(NullLogger<ConsoleAudit>.Instance));
+
+        _users.RecordSignIn(AdminEmail, "google", "admin-sub");
+        _users.SetRole(AdminEmail, UserRole.InstanceAdmin);
+        _users.RecordSignIn(MemberEmail, "google", "member-sub");
+    }
+
+    /// <summary>A configuration with a working Google provider, so a Google sign-in counts.</summary>
+    private static AdminAuthConfiguration Config(List<string> entries, bool? allowTokenLogin)
+    {
+        var config = new AdminAuthConfiguration { AllowedEmails = entries, AllowTokenLogin = allowTokenLogin };
+        config.Providers["google"] = new AdminAuthProviderConfiguration
+        {
+            Authority = "https://accounts.google.com",
+            ClientId = "id",
+            ClientSecret = "secret"
+        };
+        return config;
+    }
+
+    [TestCleanup]
+    public void Cleanup()
+    {
+        if (Directory.Exists(_directory))
+            Directory.Delete(_directory, recursive: true);
+    }
+
+    [TestMethod]
+    public async Task AMember_CannotManageUsers()
+    {
+        Assert.IsNotNull(await _consoleUsers.AddAsync(Member, "new@example.com"));
+        Assert.IsNotNull(_consoleUsers.SetRole(Member, MemberEmail, UserRole.InstanceAdmin));
+        Assert.IsNotNull(_consoleUsers.SetEnabled(Member, AdminEmail, false));
+        Assert.IsNotNull(await _consoleUsers.RemoveAsync(Member, AdminEmail));
+        Assert.IsNotNull(await _consoleUsers.AddAsync(null, "new@example.com"));
+
+        Assert.AreEqual(UserRole.Member, _users.GetRole(MemberEmail));
+        Assert.IsTrue(_users.IsEnabled(AdminEmail));
+    }
+
+    [TestMethod]
+    public async Task ANewUser_IsAMember_AndCanGetARoleBeforeTheFirstSignIn()
+    {
+        Assert.IsNull(await _consoleUsers.AddAsync(Admin, "New@Example.com"));
+        Assert.AreEqual(UserRole.Member, _users.GetRole("new@example.com"));
+        CollectionAssert.Contains(_config.CurrentValue.AllowedEmails, "new@example.com");
+
+        Assert.IsNull(_consoleUsers.SetRole(Admin, "new@example.com", UserRole.InstanceAdmin));
+        Assert.AreEqual(UserRole.InstanceAdmin, _users.GetRole("new@example.com"));
+    }
+
+    [TestMethod]
+    public void TheReservedRole_CannotBeGiven()
+    {
+        Assert.IsNotNull(_consoleUsers.SetRole(Admin, MemberEmail, UserRole.OrganizationAdmin));
+        Assert.AreEqual(UserRole.Member, _users.GetRole(MemberEmail));
+    }
+
+    [TestMethod]
+    public async Task TheLastInstanceAdmin_CannotBeDemotedDisabledOrRemoved_WhenTokenLoginIsOff()
+    {
+        Assert.AreEqual(ConsoleUsers.LockOutMessage, _consoleUsers.SetRole(Admin, AdminEmail, UserRole.Member));
+        Assert.AreEqual(ConsoleUsers.LockOutMessage, _consoleUsers.SetEnabled(Admin, AdminEmail, false));
+        Assert.AreEqual(ConsoleUsers.LockOutMessage, await _consoleUsers.RemoveAsync(Admin, AdminEmail));
+
+        Assert.IsTrue(_users.IsInstanceAdmin(AdminEmail));
+        CollectionAssert.Contains(_config.CurrentValue.AllowedEmails, AdminEmail);
+    }
+
+    [TestMethod]
+    public void AnAdminWhoNeverSignedIn_DoesNotCountAsAWayBackIn()
+    {
+        _users.SetRole("pending@example.com", UserRole.InstanceAdmin);
+        _config.Set(Config([AdminEmail, MemberEmail, "pending@example.com"], false));
+
+        Assert.AreEqual(ConsoleUsers.LockOutMessage, _consoleUsers.SetRole(Admin, AdminEmail, UserRole.Member));
+    }
+
+    [TestMethod]
+    public void WithASecondAdmin_TheFirstCanBeDemoted()
+    {
+        _users.SetRole(MemberEmail, UserRole.InstanceAdmin);
+
+        Assert.IsNull(_consoleUsers.SetRole(Admin, AdminEmail, UserRole.Member));
+        Assert.AreEqual(UserRole.Member, _users.GetRole(AdminEmail));
+    }
+
+    [TestMethod]
+    public void WithTokenLoginOn_TheLastAdminCanBeDemoted()
+    {
+        _config.Set(Config([AdminEmail, MemberEmail], true));
+
+        Assert.IsNull(_consoleUsers.SetRole(Admin, AdminEmail, UserRole.Member));
+    }
+
+    [TestMethod]
+    public void DisablingAUser_KeepsTheirCredentials()
+    {
+        Assert.IsNull(_consoleUsers.SetEnabled(Admin, MemberEmail, false));
+
+        Assert.IsFalse(_users.IsEnabled(MemberEmail));
+        Assert.AreEqual(0, _revoker.Revoked.Count, "a disable is undone by an enable, so nothing is revoked");
+    }
+
+    [TestMethod]
+    public async Task RemovingAUser_RevokesTheirKeysAndApps_AndForgetsTheRecord()
+    {
+        Assert.IsNull(await _consoleUsers.RemoveAsync(Admin, MemberEmail));
+
+        CollectionAssert.AreEqual(new[] { MemberEmail }, _revoker.Revoked);
+        Assert.IsNull(_users.Find(MemberEmail));
+        CollectionAssert.DoesNotContain(_config.CurrentValue.AllowedEmails, MemberEmail);
+    }
+
+    [TestMethod]
+    public async Task RemovingADomainEntry_OffboardsEveryUserItLetIn()
+    {
+        _config.Set(Config([AdminEmail, "@team.example"], false));
+        _users.RecordSignIn("a@team.example", "google", "a");
+        _users.RecordSignIn("b@team.example", "google", "b");
+
+        Assert.IsNull(await _consoleUsers.RemoveAsync(Admin, "@team.example"));
+
+        CollectionAssert.AreEquivalent(new[] { "a@team.example", "b@team.example", MemberEmail }, _revoker.Revoked);
+        Assert.IsNotNull(_users.Find(AdminEmail));
+    }
+
+    [TestMethod]
+    public async Task List_ShowsEntriesAndTheUsersADomainLetIn()
+    {
+        _config.Set(Config([AdminEmail, "@team.example"], null));
+        _users.RecordSignIn("a@team.example", "google", "a");
+
+        var rows = await _consoleUsers.ListAsync();
+
+        CollectionAssert.AreEqual(new[] { "a@team.example", AdminEmail, "@team.example" }, rows.Select(r => r.Email).ToArray());
+        Assert.IsFalse(rows[0].IsListed);
+        Assert.IsTrue(rows[2].IsDomain);
+        Assert.AreEqual(UserRole.InstanceAdmin, rows[1].Role);
+        Assert.IsFalse(rows.Any(r => r.Email == MemberEmail), "a user on no entry cannot sign in, so is not listed");
+    }
+
+    [TestMethod]
+    public void FileKeyStore_RevokeAllOwnedBy_RevokesOnlyThatOwnersKeys()
+    {
+        var store = new FileMcpKeyStore(NullLogger<FileMcpKeyStore>.Instance, Path.Combine(_directory, "keys.json"));
+        var (own, _) = store.Create("mine", null, [], MemberEmail);
+        var (other, _) = store.Create("other", null, [], AdminEmail);
+        var (legacy, _) = store.Create("legacy", null, []);
+
+        Assert.AreEqual(1, store.RevokeAllOwnedBy("MEMBER@example.com"));
+
+        var keys = store.List().ToDictionary(k => k.Id);
+        Assert.IsFalse(keys[own.Id].IsActive);
+        Assert.IsTrue(keys[other.Id].IsActive);
+        Assert.IsTrue(keys[legacy.Id].IsActive);
+    }
+
+    [TestMethod]
+    public void FileKeyStore_RevokeAsAdministrator_RevokesAnyKey_AndRevokeKeepsItsOwnerCheck()
+    {
+        var store = new FileMcpKeyStore(NullLogger<FileMcpKeyStore>.Instance, Path.Combine(_directory, "keys.json"));
+        var (key, _) = store.Create("mine", null, [], MemberEmail);
+
+        Assert.IsFalse(store.Revoke(key.Id, AdminEmail), "a plain revoke is for the owner only");
+        Assert.IsTrue(store.RevokeAsAdministrator(key.Id));
+        Assert.IsFalse(store.List().Single().IsActive);
+    }
+
+    private sealed class FakeAllowList(TestOptionsMonitor<AdminAuthConfiguration> config) : IAdminAuthConfigurationService
+    {
+        private void Set(List<string> entries) => config.Set(Config(entries, config.CurrentValue.AllowTokenLogin));
+
+        public Task<bool> AddAllowedEmailAsync(string email, CancellationToken ct = default)
+        {
+            var entries = config.CurrentValue.AllowedEmails.ToList();
+            if (entries.Contains(email))
+                return Task.FromResult(false);
+            Set([.. entries, email]);
+            return Task.FromResult(true);
+        }
+
+        public Task<bool> RemoveAllowedEmailAsync(string email, CancellationToken ct = default)
+        {
+            var entries = config.CurrentValue.AllowedEmails.ToList();
+            var removed = entries.Remove(email);
+            Set(entries);
+            return Task.FromResult(removed);
+        }
+
+        public Task<IReadOnlyList<string>> GetAllowedEmailsAsync(CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<string>>(config.CurrentValue.AllowedEmails.ToList());
+
+        public Task SetProviderAsync(string scheme, string authority, string clientId, string? clientSecret,
+            string? displayName = null, CancellationToken ct = default) => throw new NotSupportedException();
+
+        public Task<bool> RemoveProviderAsync(string scheme, CancellationToken ct = default) => throw new NotSupportedException();
+
+        public Task SetAllowTokenLoginAsync(bool? allow, CancellationToken ct = default) => throw new NotSupportedException();
+    }
+
+    private sealed class FakeRevoker : IUserCredentialRevoker
+    {
+        public List<string> Revoked { get; } = [];
+
+        public Task<(int Keys, int Apps)> RevokeAllAsync(string email, CancellationToken ct = default)
+        {
+            Revoked.Add(email);
+            return Task.FromResult((1, 1));
+        }
+    }
+}

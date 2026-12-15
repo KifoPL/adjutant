@@ -1,16 +1,24 @@
+using System.Text.Json.Serialization;
+using Adjutant.Core.Models;
+
 namespace Adjutant.Core.Security;
 
 /// <summary>
-/// A record of someone who has signed in to the admin console. Kept for audit and so the
-/// console can show which identity provider an account came from.
+/// A console user: an address on the sign-in allow-list, with its role and state. A record is
+/// written at the first sign-in, or before it when an administrator sets the role or disables
+/// the address. It also keeps the identity provider and subject that the first sign-in bound.
 /// </summary>
 public sealed record AdminUser
 {
     /// <summary>Normalized (lower-cased) email address, as verified by the provider.</summary>
     public required string Email { get; init; }
 
-    /// <summary>Scheme name of the provider that vouched for the address, e.g. "google".</summary>
-    public required string Provider { get; init; }
+    /// <summary>
+    /// Scheme name of the provider that vouched for the address, e.g. "google". Empty until the
+    /// address signs in for the first time. It is never null in the file: builds from before
+    /// roles require the property, so an empty value keeps a downgrade working.
+    /// </summary>
+    public string Provider { get; init; } = "";
 
     /// <summary>
     /// The provider's stable subject identifier. Bound on first sign-in, then required to match
@@ -19,7 +27,27 @@ public sealed record AdminUser
     /// </summary>
     public string? Subject { get; init; }
 
+    /// <summary>The console role. Records from before roles existed read as <see cref="UserRole.Member"/>
+    /// until the one-time upgrade (<see cref="IAdminUserStore.MigrateRoles"/>) runs.</summary>
+    public UserRole Role { get; init; } = UserRole.Member;
+
+    public string OrganizationId { get; init; } = AccountInfo.DefaultOrganizationId;
+
+    /// <summary>
+    /// False when an administrator disabled the user. A disabled user cannot sign in to the
+    /// console, and the user's MCP API keys and OAuth tokens stop working.
+    /// </summary>
+    public bool Enabled { get; init; } = true;
+
+    /// <summary>True once the address has signed in at least once.</summary>
+    [JsonIgnore]
+    public bool HasSignedIn => !string.IsNullOrEmpty(Provider);
+
     public DateTimeOffset FirstSeenUtc { get; init; }
 
     public DateTimeOffset LastSeenUtc { get; init; }
+
+    /// <summary>The role that the server applies. <see cref="UserRole.OrganizationAdmin"/> is not in use yet.</summary>
+    [JsonIgnore]
+    public UserRole EffectiveRole => Role == UserRole.InstanceAdmin ? UserRole.InstanceAdmin : UserRole.Member;
 }

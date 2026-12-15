@@ -23,11 +23,13 @@ public enum AdminSignInResult
 }
 
 /// <summary>
-/// Remembers who has signed in to the admin console, in <c>{data}/admin-users.json</c>.
+/// Remembers the console users, in <c>{data}/admin-users.json</c>: who has signed in, and the
+/// role and state of each address.
 ///
-/// Its security role is subject binding: the allow-list is by email, and an email address is
-/// not a permanent identifier, so the first sign-in pins the provider's subject claim and later
-/// sign-ins must present the same one.
+/// Its first security role is subject binding: the allow-list is by email, and an email address
+/// is not a permanent identifier, so the first sign-in pins the provider's subject claim and
+/// later sign-ins must present the same one. Its second is the role and the disable flag that
+/// the console and the MCP endpoint read on every request.
 /// </summary>
 public sealed class AdminUserStore : IAdminUserStore
 {
@@ -43,7 +45,11 @@ public sealed class AdminUserStore : IAdminUserStore
     private readonly string _filePath;
     private readonly Lock _gate = new();
 
+    /// <summary>The file version that has roles. Older files (no version) get <see cref="MigrateRoles"/>.</summary>
+    public const int RolesVersion = 2;
+
     private List<AdminUser> _users = [];
+    private int _version;
 
     /// <param name="filePath">Overridable for tests; defaults to the shared data directory.</param>
     public AdminUserStore(ILogger<AdminUserStore> logger, string? filePath = null)
@@ -69,7 +75,7 @@ public sealed class AdminUserStore : IAdminUserStore
 
         lock (_gate)
         {
-            return _users.Any(u => schemes.Contains(u.Provider));
+            return _users.Any(u => u.HasSignedIn && schemes.Contains(u.Provider));
         }
     }
 
@@ -126,14 +132,18 @@ public sealed class AdminUserStore : IAdminUserStore
                 return AdminSignInResult.SubjectMismatch;
             }
 
+            // A record that an administrator wrote before the first sign-in (role or disable)
+            // has no provider yet. This sign-in is its first one.
+            var first = !existing.HasSignedIn;
             _users[index] = existing with
             {
                 Provider = provider,
                 Subject = existing.Subject ?? subject,
+                FirstSeenUtc = first ? now : existing.FirstSeenUtc,
                 LastSeenUtc = now
             };
             Save();
-            return AdminSignInResult.Recognized;
+            return first ? AdminSignInResult.FirstSignIn : AdminSignInResult.Recognized;
         }
     }
 
@@ -156,6 +166,98 @@ public sealed class AdminUserStore : IAdminUserStore
         }
     }
 
+    public UserRole GetRole(string? email) => Find(email)?.EffectiveRole ?? UserRole.Member;
+
+    public bool IsEnabled(string? email) => Find(email)?.Enabled ?? true;
+
+    public bool IsInstanceAdmin(string? email) =>
+        Find(email) is { Enabled: true, EffectiveRole: UserRole.InstanceAdmin };
+
+    public void SetRole(string email, UserRole role) =>
+        Upsert(email, user => user with { Role = role });
+
+    public void SetEnabled(string email, bool enabled) =>
+        Upsert(email, user => user with { Enabled = enabled });
+
+    public bool MigrateRoles(IEnumerable<string> allowedEntries)
+    {
+        var entries = allowedEntries
+            .Select(AdminEmailAllowList.Normalize)
+            .OfType<string>()
+            .ToList();
+
+        lock (_gate)
+        {
+            if (_version >= RolesVersion)
+                return false;
+
+            // Every recorded user that the allow-list admits was an administrator before roles
+            // existed, and so was every listed address that has not signed in yet.
+            for (var i = 0; i < _users.Count; i++)
+            {
+                if (AdminEmailAllowList.IsAllowed(_users[i].Email, entries))
+                    _users[i] = _users[i] with { Role = UserRole.InstanceAdmin };
+            }
+
+            foreach (var entry in entries.Where(e => !e.StartsWith('@')).Distinct(StringComparer.Ordinal))
+            {
+                if (_users.All(u => u.Email != entry))
+                    _users.Add(new AdminUser { Email = entry, Role = UserRole.InstanceAdmin });
+            }
+
+            // Saved even when nothing changed: the version is what makes a later start skip this,
+            // so that addresses added after the upgrade stay members.
+            _version = RolesVersion;
+            Save();
+            _logger.LogInformation(
+                "Upgraded the console user store to roles: {Count} user(s) are instance administrators",
+                _users.Count(u => u.Role == UserRole.InstanceAdmin));
+            return true;
+        }
+    }
+
+    public bool TryUpdate(string email, Func<AdminUser, AdminUser> change, Func<IReadOnlyList<AdminUser>, IReadOnlyList<AdminUser>, bool> accept)
+    {
+        var normalized = AdminEmailAllowList.Normalize(email)
+            ?? throw new ArgumentException("An email address is required.", nameof(email));
+
+        // The check and the write are under the same lock, so two changes at the same time
+        // cannot both pass a check that only one of them may pass.
+        lock (_gate)
+        {
+            var index = _users.FindIndex(u => u.Email == normalized);
+            var changed = change(index < 0 ? new AdminUser { Email = normalized } : _users[index]);
+            var after = _users.ToList();
+            if (index < 0)
+                after.Add(changed);
+            else
+                after[index] = changed;
+
+            if (!accept(_users.ToList(), after))
+                return false;
+
+            _users = after;
+            Save();
+            return true;
+        }
+    }
+
+    private void Upsert(string email, Func<AdminUser, AdminUser> change)
+    {
+        var normalized = AdminEmailAllowList.Normalize(email)
+            ?? throw new ArgumentException("An email address is required.", nameof(email));
+
+        lock (_gate)
+        {
+            var index = _users.FindIndex(u => u.Email == normalized);
+            if (index < 0)
+                _users.Add(change(new AdminUser { Email = normalized }));
+            else
+                _users[index] = change(_users[index]);
+            Save();
+        }
+    }
+
     private void Load()
     {
         if (!File.Exists(_filePath))
@@ -166,6 +268,7 @@ public sealed class AdminUserStore : IAdminUserStore
             var json = File.ReadAllText(_filePath);
             var document = JsonSerializer.Deserialize<UserFile>(json, JsonOptions);
             _users = document?.Users ?? [];
+            _version = document?.Version ?? 0;
         }
         catch (Exception ex)
         {
@@ -184,12 +287,15 @@ public sealed class AdminUserStore : IAdminUserStore
             Directory.CreateDirectory(directory);
 
         var temp = _filePath + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(new UserFile { Users = _users }, JsonOptions));
+        File.WriteAllText(temp, JsonSerializer.Serialize(new UserFile { Version = _version, Users = _users }, JsonOptions));
         File.Move(temp, _filePath, overwrite: true);
     }
 
     private sealed class UserFile
     {
+        /// <summary>Absent (0) in files written before roles existed.</summary>
+        public int Version { get; set; }
+
         public List<AdminUser> Users { get; set; } = [];
     }
 }

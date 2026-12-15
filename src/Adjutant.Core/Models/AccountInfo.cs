@@ -26,16 +26,50 @@ public class AccountInfo
     /// Provider type: "microsoft365", "google", "outlook.com", "imap", "dav", "ics", "json" (and aliases)
     /// </summary>
     public required string Provider { get; init; }
-    
+
+    /// <summary>
+    /// Optional ID of a <see cref="ProviderDefinition"/> in <c>Adjutant:Providers</c>. When set,
+    /// the record supplies the provider-level settings and <see cref="ProviderConfig"/> adds only
+    /// the account's own values (see <c>EffectiveProviderConfig</c>). When not set, the account
+    /// uses its inline <see cref="ProviderConfig"/> as it is.
+    /// </summary>
+    public string? ProviderId { get; init; }
+
     /// <summary>
     /// Email domains associated with this account for smart routing (e.g., ["example.com"])
     /// </summary>
     public List<string> Domains { get; init; } = new();
     
     /// <summary>
-    /// Whether this account is enabled for queries
+    /// Whether this account is enabled for queries. The owner sets it. See
+    /// <see cref="AccountActivity"/> for every condition that makes an account usable.
     /// </summary>
     public bool Enabled { get; init; } = true;
+
+    /// <summary>
+    /// True when an instance administrator disabled the account. Separate from
+    /// <see cref="Enabled"/>, so the owner cannot turn it back on: only an instance
+    /// administrator can clear it.
+    /// </summary>
+    public bool AdminDisabled { get; init; }
+
+    /// <summary>The audit ID of the administrator who set <see cref="AdminDisabled"/> (not an email).</summary>
+    public string? AdminDisabledBy { get; init; }
+
+    /// <summary>When <see cref="AdminDisabled"/> was set.</summary>
+    public DateTimeOffset? AdminDisabledUtc { get; init; }
+
+    /// <summary>
+    /// Set by the registry, never read from configuration: the account's provider record is
+    /// missing, disabled or does not fit, so the account cannot be used.
+    /// </summary>
+    public bool ProviderUnavailable { get; internal init; }
+
+    /// <summary>
+    /// Set by the MCP view of the registry, never read from configuration: an administrator
+    /// disabled the account's owner.
+    /// </summary>
+    public bool OwnerDisabled { get; internal init; }
     
     /// <summary>
     /// Priority for ambiguous routing decisions (higher = preferred)
@@ -78,6 +112,37 @@ public class AccountInfo
         ProviderConfig.All(entry =>
             other.ProviderConfig.TryGetValue(entry.Key, out var value) &&
             string.Equals(entry.Value, value, StringComparison.Ordinal));
+
+    /// <summary>
+    /// Returns a copy of this account with another <see cref="ProviderConfig"/> and, when given,
+    /// another <see cref="Enabled"/> value. Every other property is copied unchanged.
+    /// </summary>
+    public AccountInfo WithProviderConfig(Dictionary<string, string> providerConfig, bool? enabled = null) =>
+        Copy(providerConfig, enabled ?? Enabled, ProviderUnavailable, OwnerDisabled);
+
+    /// <summary>A copy with the runtime flags set. Every other property is copied unchanged.</summary>
+    internal AccountInfo WithRuntimeState(bool? providerUnavailable = null, bool? ownerDisabled = null) =>
+        Copy(ProviderConfig, Enabled, providerUnavailable ?? ProviderUnavailable, ownerDisabled ?? OwnerDisabled);
+
+    private AccountInfo Copy(Dictionary<string, string> providerConfig, bool enabled, bool providerUnavailable, bool ownerDisabled) => new()
+    {
+        Id = Id,
+        Owner = Owner,
+        OrganizationId = OrganizationId,
+        DisplayName = DisplayName,
+        Provider = Provider,
+        ProviderId = ProviderId,
+        Domains = Domains,
+        Enabled = enabled,
+        AdminDisabled = AdminDisabled,
+        AdminDisabledBy = AdminDisabledBy,
+        AdminDisabledUtc = AdminDisabledUtc,
+        ProviderUnavailable = providerUnavailable,
+        OwnerDisabled = ownerDisabled,
+        Priority = Priority,
+        Permissions = Permissions,
+        ProviderConfig = providerConfig
+    };
 
     private static Dictionary<string, string> NormalizeComparer(Dictionary<string, string> source) =>
         ReferenceEquals(source.Comparer, StringComparer.OrdinalIgnoreCase)

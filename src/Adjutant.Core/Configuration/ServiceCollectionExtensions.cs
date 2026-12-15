@@ -85,6 +85,7 @@ public static class ServiceCollectionExtensions
         // Register account registry
         services.AddSingleton<IAccountRegistry, AccountRegistry>();
         services.TryAddSingleton<IMcpCallerContextAccessor, UnrestrictedMcpCallerContextAccessor>();
+        services.TryAddSingleton<IAccountOwnerStatus, AllOwnersEnabled>();
         services.AddKeyedSingleton<IAccountRegistry, McpAccountRegistry>(McpAccountRegistry.ServiceKey);
 
         // Attachment store (in-memory; eviction sweeper is registered by the

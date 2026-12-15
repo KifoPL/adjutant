@@ -1,0 +1,128 @@
+# Console Roles and Provider Records
+
+**Date:** 2026-12-16
+**Version:** Unreleased
+**Issue:** [#124](https://github.com/MarimerLLC/adjutant/issues/124)
+
+---
+
+## Upgrade notes
+
+### Breaking: legacy shared accounts are for administrators only
+
+An account without an `Owner` is in the legacy shared scope. Before this change, every MCP
+credential could reach it. Now only these callers can:
+
+- the stdio server;
+- a credential without a user: a key without an owner, `ADJUTANT_MCP_KEY` without
+  `ADJUTANT_MCP_KEY_OWNER`, and an anonymous caller when `Adjutant:Mcp:RequireApiKey` is `false`;
+- a key or OAuth approval of an enabled instance administrator.
+
+A member's key or OAuth approval no longer reaches legacy accounts. For the member, such an account
+looks unknown. Before you add members, give each private account an owner with **Assign owner** on
+**All accounts**, or set `Owner` in `appsettings.json`. While legacy accounts exist, **My accounts**
+shows instance administrators a banner that lists them.
+
+### Roles: one-time upgrade
+
+At the first start, every address on `AdminAuth:AllowedEmails`, and every recorded user that the
+list admits, becomes an instance administrator. Nothing changes for current users. Addresses that
+you add later are members.
+
+### Provider records: one-time migration
+
+At the first start, the HTTP server moves existing Microsoft 365, Outlook.com and Google accounts
+to provider records:
+
+- It groups the accounts by organization, type, tenant ID and client ID (and Google client secret),
+  and creates one record for each group, named "... (from existing accounts)".
+- It writes a backup first: `appsettings.json.bak-<yyyyMMddHHmmss>`, next to the file.
+- It sets `Adjutant:ProviderRecordsMigrated` to `true`, so it runs only once.
+- The accounts keep their inline settings, so an older build still works with them.
+- When the file is read-only (for example a Kubernetes ConfigMap), it logs one warning, changes
+  nothing and tries again at the next start. The accounts keep working.
+
+### Downgrade
+
+- `admin-users.json` stays readable by older builds. An older build ignores roles and the disable
+  flag, so every allow-listed address is a full administrator again there.
+- Accounts that were created with a provider record store no inline provider settings (for example
+  no client ID or server host). They do not work on an older build. Migrated accounts do.
+- An older build ignores `AdminDisabled` and provider records.
+
+## What changed
+
+- **Console roles.** `admin-users.json` now holds a `Role` (`Member` or `InstanceAdmin`) and an
+  `Enabled` flag for each user. `OrganizationAdmin` is reserved: the console cannot give it, and the
+  server treats it as a member. Roles give control-plane rights only.
+- **Who becomes an instance administrator.** The addresses on the list at the upgrade, the person
+  who claims a fresh server, and any session signed in with the admin token. While no reachable
+  instance administrator exists, the first allow-listed user without a user record who signs in
+  becomes one.
+- **Token login.** In automatic mode (`AdminAuth:AllowTokenLogin` is `null`), token login turns off
+  only while a reachable instance administrator exists: enabled, on the allow-list, and signed in
+  before through a provider that is configured now. A member's sign-in does not turn it off.
+- **Members** see and manage only their own accounts, keys and connected apps. They must choose an
+  enabled provider record, cannot enter provider settings, and can use a JSON account only with the
+  OneDrive source (no local `filePath`).
+- **Instance administrators** also manage users, provider records and settings. They see other
+  users' accounts as metadata, and can disable, enable, sign out and delete them. They never edit
+  another user's account, never start or finish its sign-in, and never see its tokens or device
+  codes.
+- **Navigation.** The menu has **My accounts**, **Add account** and **MCP access**, and an
+  **Administration** group (instance administrators only): **Users**, **Providers**, **All
+  accounts** and **Settings**. The console subtitle is "Console". The server refuses the
+  administration pages to members.
+- **Users page.** The allow-list moved here from **Settings**. Add an address or a domain, set the
+  role, disable or enable a user, or remove an entry. Disable stops the user's sign-in, session,
+  keys, OAuth tokens and attachment links, and makes their accounts inactive; enable restores
+  everything. Remove also revokes the keys and connected-app approvals of every user who can no
+  longer sign in. Their accounts stay.
+- **Last-admin guard.** The **Users** page and **Settings** refuse a change that would leave no
+  instance administrator who can sign in while token login is set to off.
+- **MCP Access page.** Instance administrators see every user's keys (with an **Owner** column) and
+  apps. They can revoke any key, disconnect an app for all users, or disconnect it only for
+  themselves.
+- **Two kinds of disable.** `Enabled` belongs to the owner. The new `AdminDisabled` belongs to
+  instance administrators; the owner cannot clear it. New endpoints:
+  `POST /admin/accounts/{id}/admin-disable` and `POST /admin/accounts/{id}/admin-enable`.
+- **One "active" rule.** An account is active when it is enabled, not admin-disabled, its provider
+  record is usable, and its owner is enabled. The registry, the MCP tools and the console use the
+  same rule.
+- **`list_accounts`** has a new `status` field: `active`, `disabled`, `disabledByAdministrator`,
+  `providerUnavailable` or `ownerDisabled`. Each inactive reason has its own error text. An account
+  of another user still gives the same "not found" error as an unknown account.
+- **Provider records.** New `Adjutant:Providers` section and `AccountInfo.ProviderId`. The record's
+  settings win. The account adds only its own keys. An account may set a host only when it matches
+  the record's `AllowedHosts` (exact, `*.example.com` or `*`) or a host that the record sets. A DAV
+  account may choose a preset only when the record sets none and the preset's hosts pass the same
+  rule. A disabled or missing record makes its accounts inactive. The Google client secret is
+  encrypted and write-only.
+- **Network guard stays the floor.** `AllowedHosts` never opens a private address. A private host
+  must also be on `Adjutant:Network:AllowedPrivateHosts`.
+- **Admin REST API.** `GET /admin/providers` lists the records without secrets, and returns `403`
+  to non-administrators. `POST` and `PUT /admin/accounts` accept `ProviderId`. On `PUT`, `null`
+  keeps the link and an empty string removes it. `GET /admin/accounts` returns metadata only for
+  other users' accounts.
+- **Google consent** for an account must finish in the same browser and console session that
+  started it.
+- **Audit log.** Console administration writes `Audit:` log lines that name users by a hashed audit
+  ID (`user-` and 12 hex digits), never by email address. The **Users** page shows each user's ID.
+- **CLI.** The CLI merges provider records as the server does. `list-accounts` has a **Provider
+  Record** column. `test-account` and `reauth` stop when the record cannot be used. When an
+  `add-*-account` command replaces an account and the record would change or refuse the new values,
+  the CLI drops the link and prints a warning.
+
+## Notes for administrators
+
+- Before you invite members, create provider records for the account types they need (an ICS
+  record with `AllowedHosts: ["*"]` lets members add any public feed), and give legacy accounts an
+  owner.
+- **Assign owner** works only for an account that uses an enabled provider record and does not read
+  a local JSON file. Link the account to a record on its edit page first. An owned account never
+  gets a new owner; use a new account ID.
+- Accounts and keys that you create in an admin-token session have no owner.
+- Deleting `admin-users.json` runs the role upgrade again: every allow-listed address becomes an
+  instance administrator, and disable flags are lost.
+- See [Console roles](../docs/security.md#console-roles) and
+  [Provider records](../docs/configuration.md#provider-records).
