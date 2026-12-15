@@ -247,7 +247,7 @@ public class GoogleProviderService : IGoogleProviderService
 
             if (response.Messages == null || response.Messages.Count == 0)
             {
-                _logger.LogInformation("No emails found for search query '{Query}' in Google account {AccountId}", query, accountId);
+                _logger.LogInformation("No emails found for a search query of {QueryLength} chars in Google account {AccountId}", query.Length, accountId);
                 return Enumerable.Empty<EmailMessage>();
             }
 
@@ -261,13 +261,13 @@ public class GoogleProviderService : IGoogleProviderService
                 result.Add(ConvertToEmailMessage(fullMessage, accountId, draftId: draftIds?.GetValueOrDefault(fullMessage.Id)));
             }
 
-            _logger.LogInformation("Search returned {Count} emails from Google account {AccountId} for query '{Query}'", 
-                result.Count, accountId, query);
+            _logger.LogInformation("Search returned {Count} emails from Google account {AccountId} for a query of {QueryLength} chars", 
+                result.Count, accountId, query.Length);
             return result;
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Error searching emails from Google account {AccountId} with query '{Query}'", accountId, query);
+            _logger.LogError(ex, "Error searching emails from Google account {AccountId} with a query of {QueryLength} chars", accountId, query.Length);
             throw;
         }
     }
@@ -1303,7 +1303,7 @@ public class GoogleProviderService : IGoogleProviderService
             // Note: Google Calendar doesn't support comments like Microsoft Graph, so we just log it
             if (!string.IsNullOrEmpty(comment))
             {
-                _logger.LogInformation("Response comment (not sent to organizer): {Comment}", comment);
+                _logger.LogInformation("Response comment of {CommentLength} chars not sent: Google Calendar has no RSVP comments", comment.Length);
             }
 
             // Update the event with the new response
@@ -1382,7 +1382,7 @@ public class GoogleProviderService : IGoogleProviderService
 
             if (response.Results == null || response.Results.Count == 0)
             {
-                _logger.LogInformation("No contacts found for search query '{Query}' in Google account {AccountId}", query, accountId);
+                _logger.LogInformation("No contacts found for a search query of {QueryLength} chars in Google account {AccountId}", query.Length, accountId);
                 return Enumerable.Empty<Models.Contact>();
             }
 
@@ -1391,13 +1391,13 @@ public class GoogleProviderService : IGoogleProviderService
                 .Select(r => MapGooglePerson(r.Person, accountId))
                 .ToList();
 
-            _logger.LogInformation("Search returned {Count} contacts from Google account {AccountId} for query '{Query}'",
-                result.Count, accountId, query);
+            _logger.LogInformation("Search returned {Count} contacts from Google account {AccountId} for a query of {QueryLength} chars",
+                result.Count, accountId, query.Length);
             return result;
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Error searching contacts from Google account {AccountId} with query '{Query}'", accountId, query);
+            _logger.LogError(ex, "Error searching contacts from Google account {AccountId} with a query of {QueryLength} chars", accountId, query.Length);
             throw;
         }
     }
