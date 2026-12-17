@@ -85,6 +85,18 @@ public class AdminAuthConfiguration
     }
 
     /// <summary>
+    /// True when at least one enabled instance administrator is on the allow-list, whether or not
+    /// they have signed in yet or can sign in with a configured provider. While one exists, no
+    /// new user is promoted automatically: the administrator can sign in (or use the admin
+    /// token) and give roles. Compare <see cref="HasReachableInstanceAdmin"/>, which decides only
+    /// whether the token is still needed.
+    /// </summary>
+    public bool HasListedInstanceAdmin(IEnumerable<AdminUser> users) =>
+        users.Any(user =>
+            user is { Enabled: true, EffectiveRole: UserRole.InstanceAdmin } &&
+            AdminEmailAllowList.IsAllowed(user.Email, AllowedEmails));
+
+    /// <summary>
     /// True when the change would leave the console with no way in: token login is off (set to
     /// false; automatic mode turns the token back on) and no instance administrator is reachable
     /// after the change.

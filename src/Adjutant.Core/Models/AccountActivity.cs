@@ -29,9 +29,16 @@ public static class AccountActivity
     /// The first reason that makes the account inactive, or <see cref="AccountInactiveReason.Active"/>.
     /// An administrator's decision comes first, so the owner sees that it is not theirs to undo.
     /// </summary>
-    public static AccountInactiveReason Check(AccountInfo account) =>
+    public static AccountInactiveReason Check(AccountInfo account) => Check(account, account.OwnerDisabled);
+
+    /// <summary>
+    /// <see cref="Check(AccountInfo)"/> with the owner's state given by the caller. The console
+    /// and the admin API read accounts from the registry, which does not know the owner's state,
+    /// so they pass it here (see <c>IAccountOwnerStatus</c>).
+    /// </summary>
+    public static AccountInactiveReason Check(AccountInfo account, bool ownerDisabled) =>
         account.AdminDisabled ? AccountInactiveReason.AdminDisabled
-        : account.OwnerDisabled ? AccountInactiveReason.OwnerDisabled
+        : ownerDisabled ? AccountInactiveReason.OwnerDisabled
         : account.ProviderUnavailable ? AccountInactiveReason.ProviderUnavailable
         : !account.Enabled ? AccountInactiveReason.Disabled
         : AccountInactiveReason.Active;

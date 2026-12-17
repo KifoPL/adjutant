@@ -70,7 +70,23 @@ public class AccountInfo
     /// disabled the account's owner.
     /// </summary>
     public bool OwnerDisabled { get; internal init; }
-    
+
+    /// <summary>
+    /// Set by the registry, never read from configuration: the host patterns that the account's
+    /// provider record allows (its <see cref="ProviderDefinition.AllowedHosts"/> and the hosts
+    /// it sets itself). Null for an account without a record. A provider that follows a
+    /// redirect checks the new host against these, so a redirect cannot leave the record's policy.
+    /// </summary>
+    public IReadOnlyList<string>? ProviderHostPatterns { get; internal init; }
+
+    /// <summary>
+    /// True when <paramref name="host"/> may be reached for this account: always for an account
+    /// without a provider record (the network guard still applies), else only for a host that
+    /// matches <see cref="ProviderHostPatterns"/>.
+    /// </summary>
+    public bool IsHostAllowedByProvider(string? host) =>
+        ProviderHostPatterns is null || ProviderDefinition.MatchesAny(host, ProviderHostPatterns);
+
     /// <summary>
     /// Priority for ambiguous routing decisions (higher = preferred)
     /// </summary>
@@ -118,13 +134,18 @@ public class AccountInfo
     /// another <see cref="Enabled"/> value. Every other property is copied unchanged.
     /// </summary>
     public AccountInfo WithProviderConfig(Dictionary<string, string> providerConfig, bool? enabled = null) =>
-        Copy(providerConfig, enabled ?? Enabled, ProviderUnavailable, OwnerDisabled);
+        Copy(providerConfig, enabled ?? Enabled, ProviderUnavailable, OwnerDisabled, ProviderHostPatterns);
 
     /// <summary>A copy with the runtime flags set. Every other property is copied unchanged.</summary>
     internal AccountInfo WithRuntimeState(bool? providerUnavailable = null, bool? ownerDisabled = null) =>
-        Copy(ProviderConfig, Enabled, providerUnavailable ?? ProviderUnavailable, ownerDisabled ?? OwnerDisabled);
+        Copy(ProviderConfig, Enabled, providerUnavailable ?? ProviderUnavailable, ownerDisabled ?? OwnerDisabled, ProviderHostPatterns);
 
-    private AccountInfo Copy(Dictionary<string, string> providerConfig, bool enabled, bool providerUnavailable, bool ownerDisabled) => new()
+    /// <summary>A copy with <see cref="ProviderHostPatterns"/> set. Every other property is copied unchanged.</summary>
+    internal AccountInfo WithProviderHostPatterns(IReadOnlyList<string> patterns) =>
+        Copy(ProviderConfig, Enabled, ProviderUnavailable, OwnerDisabled, patterns);
+
+    private AccountInfo Copy(Dictionary<string, string> providerConfig, bool enabled, bool providerUnavailable,
+        bool ownerDisabled, IReadOnlyList<string>? hostPatterns) => new()
     {
         Id = Id,
         Owner = Owner,
@@ -139,6 +160,7 @@ public class AccountInfo
         AdminDisabledUtc = AdminDisabledUtc,
         ProviderUnavailable = providerUnavailable,
         OwnerDisabled = ownerDisabled,
+        ProviderHostPatterns = hostPatterns,
         Priority = Priority,
         Permissions = Permissions,
         ProviderConfig = providerConfig

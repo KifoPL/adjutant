@@ -29,8 +29,11 @@ public interface IProviderConfigurationService
     /// </summary>
     Task UpdateProviderAsync(ProviderDefinition provider, CancellationToken ct = default);
 
-    /// <summary>Enables or disables a provider record. Throws when the record is not found.</summary>
-    Task SetProviderEnabledAsync(string providerId, bool enabled, CancellationToken ct = default);
+    /// <summary>
+    /// Enables or disables a provider record. Returns false when the stored record already had
+    /// that state (nothing was written). Throws when the record is not found.
+    /// </summary>
+    Task<bool> SetProviderEnabledAsync(string providerId, bool enabled, CancellationToken ct = default);
 
     /// <summary>
     /// Removes a provider record. Throws <see cref="ProviderValidationException"/> while an

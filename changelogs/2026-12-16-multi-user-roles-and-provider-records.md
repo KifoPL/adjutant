@@ -45,7 +45,12 @@ to provider records:
 ### Downgrade
 
 - `admin-users.json` stays readable by older builds. An older build ignores roles and the disable
-  flag, so every allow-listed address is a full administrator again there.
+  flag, so every allow-listed address is a full administrator again there, and it rewrites the file
+  without them. The roles and disable flags are also kept in `admin-users.roles.json`, which older
+  builds leave alone. When you upgrade again, the server restores them from that file instead of
+  running the role upgrade a second time.
+- An older build drops `AdminDisabled` from an account that it saves (for example when you edit the
+  account there). Disable such an account again after the upgrade.
 - Accounts that were created with a provider record store no inline provider settings (for example
   no client ID or server host). They do not work on an older build. Migrated accounts do.
 - An older build ignores `AdminDisabled` and provider records.
@@ -56,9 +61,11 @@ to provider records:
   `Enabled` flag for each user. `OrganizationAdmin` is reserved: the console cannot give it, and the
   server treats it as a member. Roles give control-plane rights only.
 - **Who becomes an instance administrator.** The addresses on the list at the upgrade, the person
-  who claims a fresh server, and any session signed in with the admin token. While no reachable
-  instance administrator exists, the first allow-listed user without a user record who signs in
-  becomes one.
+  who claims a fresh server, and any session signed in with the admin token. While the server has
+  no instance administrator at all (no enabled one on the allow-list, whether or not they can sign
+  in now), the first allow-listed user without a user record who signs in becomes one. An
+  administrator who has only used the admin token, or whose sign-in provider was removed, stops
+  this: they get back in with the token.
 - **Token login.** In automatic mode (`AdminAuth:AllowTokenLogin` is `null`), token login turns off
   only while a reachable instance administrator exists: enabled, on the allow-list, and signed in
   before through a provider that is configured now. A member's sign-in does not turn it off.
@@ -79,7 +86,9 @@ to provider records:
   everything. Remove also revokes the keys and connected-app approvals of every user who can no
   longer sign in. Their accounts stay.
 - **Last-admin guard.** The **Users** page and **Settings** refuse a change that would leave no
-  instance administrator who can sign in while token login is set to off.
+  instance administrator who can sign in while token login is set to off. These changes run one at
+  a time, and each waits until the server has reloaded the setting it wrote, so two changes on
+  different pages cannot each pass the check and together lock everyone out.
 - **MCP Access page.** Instance administrators see every user's keys (with an **Owner** column) and
   apps. They can revoke any key, disconnect an app for all users, or disconnect it only for
   themselves.
@@ -100,6 +109,12 @@ to provider records:
   encrypted and write-only.
 - **Network guard stays the floor.** `AllowedHosts` never opens a private address. A private host
   must also be on `Adjutant:Network:AllowedPrivateHosts`.
+- **ICS redirects.** The server follows an ICS feed's redirects itself and checks every hop against
+  the account's provider record, so a feed cannot redirect to a host that the record does not allow.
+  A redirect from `https` to `http` is refused, and at most 5 redirects are followed.
+- **Scopes.** The `scopes` of a Microsoft 365 or Outlook.com provider record (or account) are used
+  for the console's device-code sign-in and for every token request, so a record limited to, for
+  example, `Mail.Read` no longer asks for the default write permissions.
 - **Admin REST API.** `GET /admin/providers` lists the records without secrets, and returns `403`
   to non-administrators. `POST` and `PUT /admin/accounts` accept `ProviderId`. On `PUT`, `null`
   keeps the link and an empty string removes it. `GET /admin/accounts` returns metadata only for
@@ -122,7 +137,8 @@ to provider records:
   a local JSON file. Link the account to a record on its edit page first. An owned account never
   gets a new owner; use a new account ID.
 - Accounts and keys that you create in an admin-token session have no owner.
-- Deleting `admin-users.json` runs the role upgrade again: every allow-listed address becomes an
-  instance administrator, and disable flags are lost.
+- Deleting `admin-users.json` (for example because it is damaged) unbinds every subject, but keeps
+  the roles and disable flags: they are restored from `admin-users.roles.json`. Keep both files in
+  your backups.
 - See [Console roles](../docs/security.md#console-roles) and
   [Provider records](../docs/configuration.md#provider-records).

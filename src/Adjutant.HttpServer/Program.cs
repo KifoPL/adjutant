@@ -173,6 +173,8 @@ public class Program
         builder.Services.AddSingleton<ConsoleAccess>();
         builder.Services.AddSingleton<ConsoleAudit>();
         builder.Services.AddSingleton<IUserCredentialRevoker, UserCredentialRevoker>();
+        // One guarded change at a time on Users and Settings, so the last-admin check holds.
+        builder.Services.AddSingleton<ConsoleChangeGate>();
         builder.Services.AddSingleton<ConsoleUsers>();
 
         // Background sweeper for the attachment store (uploads land here only

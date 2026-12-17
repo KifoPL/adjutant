@@ -1082,9 +1082,9 @@ must be done from inside the tailnet. See [Public access](PUBLIC-ACCESS.md).
 If token login is already off and a provider stops working, there are two ways back in, both
 needing access to the host: set `"AllowTokenLogin": true` in the `AdminAuth` section of
 `appsettings.json` and restart, or delete `admin-users.json` from the data directory and
-restart. Deleting `admin-users.json` also clears every user's subject binding, role and disable
-flag. At the next start the one-time role upgrade runs again, so every address on the allow-list
-becomes an instance administrator. Set the roles again on the **Users** page.
+restart. Deleting `admin-users.json` clears every user's subject binding, so the next sign-in of
+each user binds again. Roles and disable flags are kept: the server restores them from
+`admin-users.roles.json` next to it, and does not run the one-time role upgrade again.
 
 `AdminAuth:Providers` can equally be set by editing `appsettings.json` or via environment
 variables (`ADJUTANT_AdminAuth__Providers__google__ClientId=...`); the console writes the
@@ -1127,7 +1127,11 @@ who can sign in while `AllowTokenLogin` is `false`.
 
 `admin-users.json` has a `Version` field and, for each user, `Role`, `OrganizationId` and
 `Enabled`. An older build ignores these fields, so it can still read the file. It then treats
-every allow-listed address as a full administrator again, and does not know about disabled users.
+every allow-listed address as a full administrator again, does not know about disabled users, and
+writes the file again without them. The roles and disable flags are also written to
+`admin-users.roles.json`, which older builds do not touch. When a version with roles starts and
+finds a user store without its `Version` (after a downgrade, or after the file was removed), it
+restores the roles and disable flags from that file. Back up both files together.
 
 #### Session cookie and rate limits
 

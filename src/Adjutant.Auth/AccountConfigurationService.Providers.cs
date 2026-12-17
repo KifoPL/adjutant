@@ -101,7 +101,7 @@ public sealed partial class AccountConfigurationService
         }
     }
 
-    public async Task SetProviderEnabledAsync(string providerId, bool enabled, CancellationToken ct = default)
+    public async Task<bool> SetProviderEnabledAsync(string providerId, bool enabled, CancellationToken ct = default)
     {
         await _fileLock.WaitAsync(ct);
         try
@@ -112,10 +112,16 @@ public sealed partial class AccountConfigurationService
             if (index < 0)
                 throw new InvalidOperationException($"Provider record '{providerId}' not found.");
 
-            providers![index]!.AsObject()["Enabled"] = enabled;
+            // Decided on the stored record, not on a page that may be old.
+            var node = providers![index]!.AsObject();
+            if (ParseProvider(node)!.Enabled == enabled)
+                return false;
+
+            SetProperty(node, "Enabled", enabled);
             await WriteConfigAsync(root, ct);
 
             _logger.LogInformation("Provider record {ProviderId} is now {State}", providerId, enabled ? "enabled" : "disabled");
+            return true;
         }
         finally
         {
@@ -181,8 +187,8 @@ public sealed partial class AccountConfigurationService
             // The upgrade runs once. Later it would undo an administrator's choices: link an
             // account that the administrator unlinked, link a new inline account, or make a
             // second record next to one that the administrator edited.
-            var adjutant = root["Adjutant"]!.AsObject();
-            if (adjutant[ConfigurationPaths.ProviderRecordsMigratedKey] is JsonValue done &&
+            var adjutant = GetAdjutantSection(root);
+            if (GetChild(adjutant, ConfigurationPaths.ProviderRecordsMigratedKey) is JsonValue done &&
                 done.TryGetValue<bool>(out var migrated) && migrated)
                 return ProviderMigrationResult.NothingToDo;
 
@@ -194,7 +200,7 @@ public sealed partial class AccountConfigurationService
                 // left as it is, and the next start checks again.
                 if (CanWrite(configPath))
                 {
-                    adjutant[ConfigurationPaths.ProviderRecordsMigratedKey] = true;
+                    SetProperty(adjutant, ConfigurationPaths.ProviderRecordsMigratedKey, true);
                     await WriteConfigAsync(root, ct);
                 }
                 return ProviderMigrationResult.NothingToDo;
@@ -236,8 +242,8 @@ public sealed partial class AccountConfigurationService
             // The accounts keep their inline settings, so an older version that does not know
             // provider records still works after a downgrade.
             foreach (var (index, providerId) in plan.Links)
-                accounts[index]!.AsObject()["ProviderId"] = providerId;
-            adjutant[ConfigurationPaths.ProviderRecordsMigratedKey] = true;
+                SetProperty(accounts[index]!.AsObject(), "ProviderId", providerId);
+            SetProperty(adjutant, ConfigurationPaths.ProviderRecordsMigratedKey, true);
 
             await WriteConfigAsync(root, ct);
 
@@ -459,18 +465,17 @@ public sealed partial class AccountConfigurationService
 
     private static JsonArray? GetProvidersArray(JsonObject root, bool create)
     {
-        if (root["Adjutant"] is not JsonObject adjutant)
+        if (GetChild(root, "Adjutant") is not JsonObject adjutant)
             return null;
 
-        if (adjutant[ProvidersProperty] is JsonArray providers)
+        if (GetChild(adjutant, ProvidersProperty) is JsonArray providers)
             return providers;
-        if (adjutant["providers"] is JsonArray camel)
-            return camel;
         if (!create)
             return null;
 
+        // No second spelling next to an existing (non-array) value: that would be a duplicate key.
         providers = new JsonArray();
-        adjutant[ProvidersProperty] = providers;
+        SetProperty(adjutant, ProvidersProperty, providers);
         return providers;
     }
 

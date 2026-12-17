@@ -27,12 +27,10 @@ public sealed class ConsoleUsers(
     IAdminAuthConfigurationService allowList,
     IOptionsMonitor<AdminAuthConfiguration> adminAuth,
     IUserCredentialRevoker revoker,
-    ConsoleAudit audit)
+    ConsoleAudit audit,
+    ConsoleChangeGate gate)
 {
     private const string NotAllowed = "Only an instance administrator can manage users.";
-
-    // One change to users at a time, so two removals cannot both pass the last-admin check.
-    private readonly SemaphoreSlim _gate = new(1, 1);
 
     /// <summary>
     /// The allow-list entries, and the users that a whole-domain entry let in. Users who are on
@@ -84,7 +82,7 @@ public sealed class ConsoleUsers(
     }
 
     /// <summary>Sets the role of an address. <see cref="UserRole.OrganizationAdmin"/> cannot be given yet.</summary>
-    public string? SetRole(ConsoleActor? actor, string email, UserRole role)
+    public async Task<string?> SetRoleAsync(ConsoleActor? actor, string email, UserRole role, CancellationToken ct = default)
     {
         if (!ConsoleAccess.IsInstanceAdmin(actor))
             return NotAllowed;
@@ -96,17 +94,12 @@ public sealed class ConsoleUsers(
         if (users.GetRole(normalized) == role)
             return null;
 
-        _gate.Wait();
-        try
-        {
-            // The store checks the guard and writes the change in one step.
-            if (!users.TryUpdate(normalized, u => u with { Role = role }, (before, after) => !LocksOut(before, after, null)))
-                return LockOutMessage;
-        }
-        finally
-        {
-            _gate.Release();
-        }
+        // The gate keeps settings changes (token login, providers) out while the guard is checked;
+        // the store checks the guard and writes the change in one step.
+        var refused = await gate.RunAsync(() => Task.FromResult(
+            !users.TryUpdate(normalized, u => u with { Role = role }, (before, after) => !LocksOut(before, after, null))), ct);
+        if (refused)
+            return LockOutMessage;
 
         audit.RoleChanged(actor!, normalized, role);
         return null;
@@ -116,7 +109,7 @@ public sealed class ConsoleUsers(
     /// Enables or disables an address. A disabled user cannot sign in, and their API keys and
     /// OAuth tokens stop working at once; nothing is revoked, so enabling them again restores it.
     /// </summary>
-    public string? SetEnabled(ConsoleActor? actor, string email, bool enabled)
+    public async Task<string?> SetEnabledAsync(ConsoleActor? actor, string email, bool enabled, CancellationToken ct = default)
     {
         if (!ConsoleAccess.IsInstanceAdmin(actor))
             return NotAllowed;
@@ -126,16 +119,10 @@ public sealed class ConsoleUsers(
         if (users.IsEnabled(normalized) == enabled)
             return null;
 
-        _gate.Wait();
-        try
-        {
-            if (!users.TryUpdate(normalized, u => u with { Enabled = enabled }, (before, after) => !LocksOut(before, after, null)))
-                return LockOutMessage;
-        }
-        finally
-        {
-            _gate.Release();
-        }
+        var refused = await gate.RunAsync(() => Task.FromResult(
+            !users.TryUpdate(normalized, u => u with { Enabled = enabled }, (before, after) => !LocksOut(before, after, null))), ct);
+        if (refused)
+            return LockOutMessage;
 
         audit.UserEnabledChanged(actor!, normalized, enabled);
         return null;
@@ -154,15 +141,7 @@ public sealed class ConsoleUsers(
         if (normalized is null)
             return "Choose an entry.";
 
-        await _gate.WaitAsync(ct);
-        try
-        {
-            return await RemoveCoreAsync(actor!, normalized, ct);
-        }
-        finally
-        {
-            _gate.Release();
-        }
+        return await gate.RunAsync(() => RemoveCoreAsync(actor!, normalized, ct), ct);
     }
 
     private async Task<string?> RemoveCoreAsync(ConsoleActor actor, string normalized, CancellationToken ct)
@@ -178,6 +157,9 @@ public sealed class ConsoleUsers(
             return LockOutMessage;
 
         await allowList.RemoveAllowedEmailAsync(normalized, ct);
+        // The guard of the next change must see the shorter list (ConsoleChangeGate).
+        await gate.WaitForReloadAsync(config =>
+            !config.AllowedEmails.Any(e => AdminEmailAllowList.Normalize(e) == normalized), ct);
 
         var keys = 0;
         var apps = 0;

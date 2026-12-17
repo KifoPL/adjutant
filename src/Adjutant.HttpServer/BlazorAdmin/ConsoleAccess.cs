@@ -148,6 +148,17 @@ public sealed class ConsoleAccess(
         return new ConsoleActor(normalized, users.GetRole(normalized), IsTokenSession: false);
     }
 
+    /// <summary>
+    /// Why the account cannot be used by MCP tools, as the console and the admin API show it.
+    /// <paramref name="account"/> should come from the registry, which knows whether its provider
+    /// record is usable; the owner's state is read here, live, because the registry does not
+    /// know it (only the MCP view of the registry does).
+    /// </summary>
+    public static AccountInactiveReason Status(AccountInfo account, IAccountOwnerStatus owners) =>
+        AccountActivity.Check(account,
+            account.OwnerDisabled ||
+            (account.Owner is { } owner && !owners.IsOwnerEnabled(owner, account.OrganizationId)));
+
     /// <summary>True when the actor can manage users, providers, settings and see all accounts.</summary>
     public static bool IsInstanceAdmin(ConsoleActor? actor) => actor?.IsInstanceAdmin == true;
 

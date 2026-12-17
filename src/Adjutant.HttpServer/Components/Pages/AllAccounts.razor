@@ -12,6 +12,8 @@
 @inject ConsoleAccess Access
 @inject ConsoleAudit Audit
 @inject AuthenticationStateProvider AuthState
+@inject IAccountRegistry Registry
+@inject IAccountOwnerStatus OwnerStatus
 
 <PageTitle>All accounts - Adjutant</PageTitle>
 
@@ -106,17 +108,23 @@ else
                         }
                     </td>
                     <td class="small">
-                        @if (account.AdminDisabled)
+                        @switch (row.Status)
                         {
-                            <span class="badge bg-dark">disabled by administrator</span>
-                        }
-                        else if (!account.Enabled)
-                        {
-                            <span class="badge text-bg-secondary">disabled</span>
-                        }
-                        else
-                        {
-                            <span class="badge text-bg-success">enabled</span>
+                            case AccountInactiveReason.AdminDisabled:
+                                <span class="badge bg-dark">disabled by administrator</span>
+                                break;
+                            case AccountInactiveReason.OwnerDisabled:
+                                <span class="badge text-bg-secondary" title="The owner's user is disabled on the Users page">owner disabled</span>
+                                break;
+                            case AccountInactiveReason.ProviderUnavailable:
+                                <span class="badge text-bg-warning" title="The provider record is missing, disabled or does not fit the account">provider unavailable</span>
+                                break;
+                            case AccountInactiveReason.Disabled:
+                                <span class="badge text-bg-secondary">disabled</span>
+                                break;
+                            default:
+                                <span class="badge text-bg-success">active</span>
+                                break;
                         }
                     </td>
                     <td class="small">@(row.SignedIn ? "yes" : "no")</td>
@@ -171,7 +179,7 @@ else
     private string? _error;
     private bool _busy;
 
-    private sealed record Row(AccountInfo Account, ConsoleAccountAccess Access, bool IsMine, bool SignedIn);
+    private sealed record Row(AccountInfo Account, ConsoleAccountAccess Access, bool IsMine, bool SignedIn, AccountInactiveReason Status);
 
     protected override async Task OnInitializedAsync() => await ReloadAsync();
 
@@ -179,9 +187,13 @@ else
     {
         var actor = await Access.ResolveAsync(AuthState);
         var accounts = await ConfigService.GetAllAccountsFromConfigAsync();
+        // The registry knows whether each account's provider record is usable; the owner's
+        // state is read live (ConsoleAccess.Status). The stored entry alone shows neither.
+        var resolved = (await Registry.GetAllAccountsAsync()).ToDictionary(a => a.Id, StringComparer.OrdinalIgnoreCase);
         // Only the fact that a sign-in is stored, never the tokens themselves.
         _rows = ConsoleAccess.Visible(actor, accounts, ConsoleAccountAccess.Metadata)
-            .Select(a => new Row(a, ConsoleAccess.GetAccess(actor, a), actor?.Owns(a) == true, Dashboard.HasCachedTokens(a)))
+            .Select(a => new Row(a, ConsoleAccess.GetAccess(actor, a), actor?.Owns(a) == true, Dashboard.HasCachedTokens(a),
+                ConsoleAccess.Status(resolved.GetValueOrDefault(a.Id) ?? a, OwnerStatus)))
             .OrderBy(r => r.Account.Owner is null ? 0 : 1)
             .ThenBy(r => r.Account.Owner, StringComparer.OrdinalIgnoreCase)
             .ThenBy(r => r.Account.Id, StringComparer.OrdinalIgnoreCase)

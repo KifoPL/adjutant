@@ -79,6 +79,23 @@ else if (_model is not null)
                 </div>
                 break;
 
+            case ProviderTypes.Json:
+                <div class="row">
+                    <div class="col-md-6 mb-3">
+                        <label class="form-label">Tenant ID <span class="text-muted">(optional)</span></label>
+                        <InputText class="form-control" @bind-Value="_model.TenantId" placeholder="For JSON files on OneDrive" />
+                    </div>
+                    <div class="col-md-6 mb-3">
+                        <label class="form-label">Client ID <span class="text-muted">(optional)</span></label>
+                        <InputText class="form-control" @bind-Value="_model.ClientId" placeholder="App registration that reads OneDrive" />
+                    </div>
+                </div>
+                <div class="form-text mb-3">
+                    The Microsoft app registration that accounts of this record use to read their JSON file on
+                    OneDrive. Leave both empty when the accounts borrow another account's sign-in.
+                </div>
+                break;
+
             case ProviderTypes.Google:
                 <div class="row">
                     <div class="col-md-6 mb-3">

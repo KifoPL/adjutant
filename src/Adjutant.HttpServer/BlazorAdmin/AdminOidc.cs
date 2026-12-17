@@ -290,10 +290,13 @@ public sealed class AdminSignInProcessor
     }
 
     /// <summary>
-    /// While the server has no reachable instance administrator (for example after an upgrade
-    /// with only a whole-domain entry on the allow-list), the first new user who signs in becomes
-    /// one, so the console is never left without an administrator. The check and the change are
-    /// one step in the store, so two sign-ins at the same time cannot both be promoted.
+    /// While the server has no instance administrator at all (for example after an upgrade with
+    /// only a whole-domain entry on the allow-list), the first new user who signs in becomes one,
+    /// so the console is never left without an administrator. Any enabled instance administrator
+    /// on the allow-list stops it, also one who has not signed in yet or whose provider is not
+    /// configured now: that administrator gets back in with the admin token, and a stranger
+    /// from the domain must not take the role first. The check and the change are one step in
+    /// the store, so two sign-ins at the same time cannot both be promoted.
     /// </summary>
     private void PromoteWhenNoAdminIsLeft(string email, AdminAuthConfiguration config)
     {
@@ -301,7 +304,7 @@ public sealed class AdminSignInProcessor
             return;
 
         if (_users.TryUpdate(email, user => user with { Role = UserRole.InstanceAdmin },
-                (before, _) => !config.HasReachableInstanceAdmin(before)))
+                (before, _) => !config.HasListedInstanceAdmin(before)))
         {
             _logger.LogWarning(
                 "Audit: {Target} became an instance administrator: the first sign-in while the server had none",

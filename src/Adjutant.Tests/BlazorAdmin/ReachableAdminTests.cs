@@ -67,6 +67,40 @@ public class ReachableAdminTests
     }
 
     [TestMethod]
+    public async Task AnAdministratorWhoCannotSignInYet_StopsTheFirstNewUserFromBeingPromoted()
+    {
+        // The real administrator is listed but has only ever used the admin token (or signed in
+        // with a provider that is no longer configured), so no administrator is "reachable".
+        _config.Set(new AdminAuthConfiguration
+        {
+            AllowedEmails = ["owner@example.com", "@team.example"],
+            Providers = _config.CurrentValue.Providers
+        });
+        _users.SetRole("owner@example.com", UserRole.InstanceAdmin);
+        Assert.IsFalse(_config.CurrentValue.HasReachableInstanceAdmin(_users.List()));
+
+        var stranger = await SignInAsync("someone@team.example", "s1");
+
+        Assert.AreEqual(UserRole.Member, _users.GetRole("someone@team.example"),
+            "a domain user must not take the role while an administrator exists");
+        Assert.IsTrue(stranger.IsInRole(nameof(UserRole.Member)));
+        Assert.IsTrue(_config.CurrentValue.IsTokenLoginAllowed(_users), "the administrator still has the token");
+    }
+
+    [TestMethod]
+    public async Task ADisabledOrUnlistedAdministrator_DoesNotStopThePromotion()
+    {
+        // Neither of these can ever get back in, so the console would be left without one.
+        _users.SetRole("gone@elsewhere.example", UserRole.InstanceAdmin);
+        _users.SetRole("off@team.example", UserRole.InstanceAdmin);
+        _users.SetEnabled("off@team.example", false);
+
+        await SignInAsync("first@team.example", "s1");
+
+        Assert.AreEqual(UserRole.InstanceAdmin, _users.GetRole("first@team.example"));
+    }
+
+    [TestMethod]
     public async Task AMemberThatAnAdministratorAdded_KeepsTheRole()
     {
         // The administrator added the user (a record exists) before the administrator signed in.
@@ -106,7 +140,7 @@ public class ReachableAdminTests
     }
 
     [TestMethod]
-    public void TwoDemotionsAtTheSameTime_LeaveOneAdministrator()
+    public async Task TwoDemotionsAtTheSameTime_LeaveOneAdministrator()
     {
         var config = _config.CurrentValue;
         config.AllowTokenLogin = false;
@@ -115,17 +149,17 @@ public class ReachableAdminTests
         _users.RecordSignIn("b@team.example", "google", "b");
         _users.SetRole("a@team.example", UserRole.InstanceAdmin);
         _users.SetRole("b@team.example", UserRole.InstanceAdmin);
-        var consoleUsers = new ConsoleUsers(_users, null!, _config, null!, new ConsoleAudit(NullLogger<ConsoleAudit>.Instance));
+        var consoleUsers = new ConsoleUsers(_users, null!, _config, null!, new ConsoleAudit(NullLogger<ConsoleAudit>.Instance),
+            new ConsoleChangeGate(_config, NullLogger<ConsoleChangeGate>.Instance));
         var actor = new ConsoleActor(null, UserRole.InstanceAdmin, IsTokenSession: true);
 
         for (var round = 0; round < 20; round++)
         {
             _users.SetRole("a@team.example", UserRole.InstanceAdmin);
             _users.SetRole("b@team.example", UserRole.InstanceAdmin);
-            var results = new string?[2];
-            Parallel.Invoke(
-                () => results[0] = consoleUsers.SetRole(actor, "a@team.example", UserRole.Member),
-                () => results[1] = consoleUsers.SetRole(actor, "b@team.example", UserRole.Member));
+            var results = await Task.WhenAll(
+                Task.Run(() => consoleUsers.SetRoleAsync(actor, "a@team.example", UserRole.Member)),
+                Task.Run(() => consoleUsers.SetRoleAsync(actor, "b@team.example", UserRole.Member)));
 
             Assert.AreEqual(1, results.Count(r => r is null), "only one of the two demotions can succeed");
             Assert.AreEqual(1, new[] { "a@team.example", "b@team.example" }.Count(_users.IsInstanceAdmin));

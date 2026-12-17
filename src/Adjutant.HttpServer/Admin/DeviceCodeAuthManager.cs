@@ -115,19 +115,20 @@ public class DeviceCodeAuthManager : IPendingSignInCanceller
             ?? account.ProviderConfig.GetValueOrDefault("clientId")
             ?? throw new InvalidOperationException($"Account '{account.Id}' is missing ClientId in ProviderConfig.");
 
-        // Start from the base scopes for the provider, plus offline_access for refresh tokens.
-        // DeviceCodeAuthManager handles both M365 and Outlook.com personal accounts;
-        // both share the same base scopes (OutlookComScopes.Default is the common subset).
-        var scopeList = new List<string>(Adjutant.Core.Constants.OutlookComScopes.Default)
-        {
-            "offline_access"
-        };
+        // Start from the scopes the account (or its provider record) limits it to; without them,
+        // from the base scopes for the provider. DeviceCodeAuthManager handles both M365 and
+        // Outlook.com personal accounts; both share the same base scopes (OutlookComScopes.Default
+        // is the common subset). offline_access is always added for refresh tokens.
+        var scopeList = new List<string>(
+            Adjutant.Core.Providers.AccountScopes.FromConfig(account) ?? Adjutant.Core.Constants.OutlookComScopes.Default);
+        if (!scopeList.Contains("offline_access", StringComparer.OrdinalIgnoreCase))
+            scopeList.Add("offline_access");
 
         // Check if any JSON calendar accounts reference this account for OneDrive access
         var allAccounts = await _accountRegistry.GetAllAccountsAsync();
         var needsFilesRead = CredentialDelegation.FindBorrowers(allAccounts, account).Count > 0;
 
-        if (needsFilesRead)
+        if (needsFilesRead && !scopeList.Contains("Files.Read", StringComparer.OrdinalIgnoreCase))
         {
             scopeList.Add("Files.Read");
             _logger.LogInformation("Including Files.Read scope for account {AccountId} (needed by JSON calendar accounts)", account.Id);

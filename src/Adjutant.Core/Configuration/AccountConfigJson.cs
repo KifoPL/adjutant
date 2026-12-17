@@ -136,7 +136,7 @@ public static class AccountConfigJson
             // The record's value wins, so a different value in the new entry would be ignored.
             if (record.Settings.TryGetValue(key, out var recordValue) && !string.IsNullOrWhiteSpace(recordValue))
             {
-                if (!string.Equals(recordValue, value, StringComparison.OrdinalIgnoreCase))
+                if (!SameSettingValue(key, recordValue, value))
                     return $"'{key}' is different from the provider record's";
                 continue;
             }
@@ -151,6 +151,18 @@ public static class AccountConfigJson
 
         return null;
     }
+
+    // Settings whose values are case-insensitive: IDs (GUIDs or domain names), bare host names
+    // and the DAV preset name. Every other value (URLs with paths, scopes, folder names) is
+    // compared exactly, so a replacement that differs only in case still drops the link.
+    private static readonly HashSet<string> CaseInsensitiveSettings = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "tenantId", "clientId", "imapHost", "smtpHost", "preset"
+    };
+
+    private static bool SameSettingValue(string key, string recordValue, string value) =>
+        string.Equals(recordValue.Trim(), value.Trim(),
+            CaseInsensitiveSettings.Contains(key) ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     private static bool SameSecret(string value, string? stored, Func<string, string>? unprotectSecret)
     {

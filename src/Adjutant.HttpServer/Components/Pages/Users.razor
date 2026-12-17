@@ -189,12 +189,12 @@
     {
         if (!Enum.TryParse<UserRole>(value, out var role))
             return;
-        await RunAsync(actor => Task.FromResult((ConsoleUsers.SetRole(actor, row.Email, role), $"Changed the role of {row.Email}.")));
+        await RunAsync(async actor => (await ConsoleUsers.SetRoleAsync(actor, row.Email, role), $"Changed the role of {row.Email}."));
     }
 
     private async Task SetEnabledAsync(ConsoleUserRow row, bool enabled) =>
-        await RunAsync(actor => Task.FromResult((ConsoleUsers.SetEnabled(actor, row.Email, enabled),
-            enabled ? $"Enabled {row.Email}." : $"Disabled {row.Email}.")));
+        await RunAsync(async actor => (await ConsoleUsers.SetEnabledAsync(actor, row.Email, enabled),
+            enabled ? $"Enabled {row.Email}." : $"Disabled {row.Email}."));
 
     private async Task RemoveAsync(ConsoleUserRow row)
     {

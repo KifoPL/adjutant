@@ -189,7 +189,13 @@ public sealed class AdminUserStore : IAdminUserStore
         lock (_gate)
         {
             if (_version >= RolesVersion)
+            {
+                // A store from a build of this version without the roles file: write it now, so a
+                // later downgrade cannot lose the roles.
+                if (!File.Exists(RolesFilePath))
+                    Save();
                 return false;
+            }
 
             // Every recorded user that the allow-list admits was an administrator before roles
             // existed, and so was every listed address that has not signed in yet.
@@ -260,23 +266,84 @@ public sealed class AdminUserStore : IAdminUserStore
 
     private void Load()
     {
-        if (!File.Exists(_filePath))
+        if (File.Exists(_filePath))
+        {
+            try
+            {
+                var json = File.ReadAllText(_filePath);
+                var document = JsonSerializer.Deserialize<UserFile>(json, JsonOptions);
+                _users = document?.Users ?? [];
+                _version = document?.Version ?? 0;
+            }
+            catch (Exception ex)
+            {
+                // Starting with an empty set would silently unbind every subject, turning a damaged
+                // file into a downgrade of the console's identity checks.
+                throw new InvalidOperationException(
+                    $"Could not read the admin user store at '{_filePath}'. Fix or remove the file and restart " +
+                    $"(roles and disabled users are restored from '{RolesFilePath}').", ex);
+            }
+        }
+
+        RestoreRolesAfterDowngrade();
+    }
+
+    /// <summary>
+    /// The file of roles next to the user store (<c>admin-users.roles.json</c>). Builds from
+    /// before roles do not know it, so they leave it alone when they write the user store.
+    /// </summary>
+    public string RolesFilePath =>
+        Path.Combine(Path.GetDirectoryName(_filePath) ?? "", Path.GetFileNameWithoutExtension(_filePath) + ".roles.json");
+
+    /// <summary>
+    /// A user store without the roles version, next to a roles file, was written by a build from
+    /// before roles (after a downgrade) or replaced (removed because it was damaged). The roles
+    /// and disables are restored from the roles file. Without this, <see cref="MigrateRoles"/>
+    /// would run again and make every allow-listed address an instance administrator, members
+    /// added since the upgrade included, and every disabled user would be enabled again.
+    /// </summary>
+    private void RestoreRolesAfterDowngrade()
+    {
+        if (_version >= RolesVersion || !File.Exists(RolesFilePath))
             return;
 
+        RolesFile? roles;
         try
         {
-            var json = File.ReadAllText(_filePath);
-            var document = JsonSerializer.Deserialize<UserFile>(json, JsonOptions);
-            _users = document?.Users ?? [];
-            _version = document?.Version ?? 0;
+            roles = JsonSerializer.Deserialize<RolesFile>(File.ReadAllText(RolesFilePath), JsonOptions);
         }
         catch (Exception ex)
         {
-            // Starting with an empty set would silently unbind every subject, turning a damaged
-            // file into a downgrade of the console's identity checks.
+            // Ignoring it would let the upgrade run again and promote every listed address.
             throw new InvalidOperationException(
-                $"Could not read the admin user store at '{_filePath}'. Fix or remove the file and restart.", ex);
+                $"Could not read the console roles at '{RolesFilePath}'. Fix the file and restart.", ex);
         }
+
+        if (roles is null || roles.Version < RolesVersion)
+            return;
+
+        lock (_gate)
+        {
+            foreach (var entry in roles.Users)
+            {
+                var email = AdminEmailAllowList.Normalize(entry.Email);
+                if (email is null)
+                    continue;
+
+                var index = _users.FindIndex(u => u.Email == email);
+                if (index < 0)
+                    _users.Add(new AdminUser { Email = email, Role = entry.Role, Enabled = entry.Enabled });
+                else
+                    _users[index] = _users[index] with { Role = entry.Role, Enabled = entry.Enabled };
+            }
+
+            _version = RolesVersion;
+            Save();
+        }
+
+        _logger.LogWarning(
+            "The console user store was written by an older version of Adjutant or replaced. Restored the roles " +
+            "and disabled users of {Count} user(s) from {RolesFile}.", roles.Users.Count, RolesFilePath);
     }
 
     /// <summary>Caller must hold <see cref="_gate"/>.</summary>
@@ -289,6 +356,20 @@ public sealed class AdminUserStore : IAdminUserStore
         var temp = _filePath + ".tmp";
         File.WriteAllText(temp, JsonSerializer.Serialize(new UserFile { Version = _version, Users = _users }, JsonOptions));
         File.Move(temp, _filePath, overwrite: true);
+
+        // The roles file is written only once roles exist. One from before the upgrade would make
+        // the next start restore "everyone is a member" instead of running the upgrade.
+        if (_version >= RolesVersion)
+        {
+            var rolesTemp = RolesFilePath + ".tmp";
+            var roles = new RolesFile
+            {
+                Version = _version,
+                Users = _users.Select(u => new RoleEntry { Email = u.Email, Role = u.Role, Enabled = u.Enabled }).ToList()
+            };
+            File.WriteAllText(rolesTemp, JsonSerializer.Serialize(roles, JsonOptions));
+            File.Move(rolesTemp, RolesFilePath, overwrite: true);
+        }
     }
 
     private sealed class UserFile
@@ -297,5 +378,22 @@ public sealed class AdminUserStore : IAdminUserStore
         public int Version { get; set; }
 
         public List<AdminUser> Users { get; set; } = [];
+    }
+
+    /// <summary>The roles file: the role and the disable flag of every user, and nothing else.</summary>
+    private sealed class RolesFile
+    {
+        public int Version { get; set; }
+
+        public List<RoleEntry> Users { get; set; } = [];
+    }
+
+    private sealed class RoleEntry
+    {
+        public string Email { get; set; } = "";
+
+        public UserRole Role { get; set; } = UserRole.Member;
+
+        public bool Enabled { get; set; } = true;
     }
 }

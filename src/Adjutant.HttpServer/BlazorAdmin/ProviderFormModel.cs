@@ -138,6 +138,13 @@ public class ProviderFormModel
                 Set("caldavUrl", CalDavUrl);
                 Set("carddavUrl", CardDavUrl);
                 break;
+            case ProviderTypes.Json:
+                // The app registration that OneDrive-backed JSON accounts sign in with. The form
+                // has no fields for it, so the loaded values are written back unchanged; without
+                // this, saving the record (even a rename) would drop them and break those accounts.
+                Set("tenantId", TenantId);
+                Set("clientId", ClientId);
+                break;
         }
 
         return new ProviderDefinition

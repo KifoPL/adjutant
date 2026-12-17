@@ -14,6 +14,7 @@
 @inject ConsoleAccess Access
 @inject ConsoleAudit Audit
 @inject AuthenticationStateProvider AuthState
+@inject ConsoleChangeGate ChangeGate
 
 <h1 class="mb-4"><i class="bi bi-gear me-2"></i>Console Settings</h1>
 
@@ -222,38 +223,61 @@
     private async Task RemoveProviderAsync() =>
         await RunAsync(async () =>
         {
-            // Removing the provider that the last instance administrator signs in with, while
-            // token login is off, would leave nobody who can get back in.
-            var config = AdminAuth.CurrentValue;
-            var schemesAfter = config.ConfiguredProviderSchemes()
-                .Where(s => !string.Equals(s, _scheme, StringComparison.OrdinalIgnoreCase)).ToList();
-            var users = AdminUsers.List();
-            if (!config.LocksOut(users) && config.LocksOut(users, providerSchemesAfter: schemesAfter))
+            var scheme = _scheme;
+            // One guarded change at a time, on this page and on Users (ConsoleChangeGate): two
+            // changes cannot each pass the check and together lock everyone out.
+            var removed = await ChangeGate.RunAsync(async () =>
+            {
+                // Removing the provider that the last instance administrator signs in with, while
+                // token login is off, would leave nobody who can get back in.
+                var config = AdminAuth.CurrentValue;
+                var schemesAfter = config.ConfiguredProviderSchemes()
+                    .Where(s => !string.Equals(s, scheme, StringComparison.OrdinalIgnoreCase)).ToList();
+                var users = AdminUsers.List();
+                if (!config.LocksOut(users) && config.LocksOut(users, providerSchemesAfter: schemesAfter))
+                    return false;
+
+                await AdminAuthConfig.RemoveProviderAsync(scheme);
+                // The next guarded change must see the provider gone.
+                await ChangeGate.WaitForReloadAsync(c => !c.ConfiguredProviderSchemes()
+                    .Contains(scheme, StringComparer.OrdinalIgnoreCase));
+                return true;
+            });
+
+            if (!removed)
             {
                 _error = LockOutMessage;
                 return;
             }
 
-            await AdminAuthConfig.RemoveProviderAsync(_scheme);
-            Audit.SettingChanged(_actor!, "sign-in provider " + _scheme, "removed");
-            SelectScheme(_scheme);
+            Audit.SettingChanged(_actor!, "sign-in provider " + scheme, "removed");
+            SelectScheme(scheme);
             _message = "Provider removed.";
         });
 
     private async Task SetTokenLoginAsync(bool? allow) =>
         await RunAsync(async () =>
         {
-            // The same guard as on the Users page: token login can be turned off only while an
-            // instance administrator can sign in with a provider.
-            var config = AdminAuth.CurrentValue;
-            var users = AdminUsers.List();
-            if (!config.LocksOut(users) && config.LocksOut(users, allowTokenLoginAfter: allow))
+            var saved = await ChangeGate.RunAsync(async () =>
+            {
+                // The same guard as on the Users page: token login can be turned off only while an
+                // instance administrator can sign in with a provider.
+                var config = AdminAuth.CurrentValue;
+                var users = AdminUsers.List();
+                if (!config.LocksOut(users) && config.LocksOut(users, allowTokenLoginAfter: allow))
+                    return false;
+
+                await AdminAuthConfig.SetAllowTokenLoginAsync(allow);
+                await ChangeGate.WaitForReloadAsync(c => c.AllowTokenLogin == allow);
+                return true;
+            });
+
+            if (!saved)
             {
                 _error = LockOutMessage;
                 return;
             }
 
-            await AdminAuthConfig.SetAllowTokenLoginAsync(allow);
             Audit.SettingChanged(_actor!, "token login", allow switch { null => "set to automatic", true => "turned on", false => "turned off" });
             _message = "Token login setting saved.";
         });

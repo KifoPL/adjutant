@@ -39,7 +39,7 @@ public class ConsoleUsersTests
         _allowList = new FakeAllowList(_config);
         _revoker = new FakeRevoker();
         _consoleUsers = new ConsoleUsers(_users, _allowList, _config, _revoker,
-            new ConsoleAudit(NullLogger<ConsoleAudit>.Instance));
+            new ConsoleAudit(NullLogger<ConsoleAudit>.Instance), new ConsoleChangeGate(_config, NullLogger<ConsoleChangeGate>.Instance));
 
         _users.RecordSignIn(AdminEmail, "google", "admin-sub");
         _users.SetRole(AdminEmail, UserRole.InstanceAdmin);
@@ -70,8 +70,8 @@ public class ConsoleUsersTests
     public async Task AMember_CannotManageUsers()
     {
         Assert.IsNotNull(await _consoleUsers.AddAsync(Member, "new@example.com"));
-        Assert.IsNotNull(_consoleUsers.SetRole(Member, MemberEmail, UserRole.InstanceAdmin));
-        Assert.IsNotNull(_consoleUsers.SetEnabled(Member, AdminEmail, false));
+        Assert.IsNotNull(await _consoleUsers.SetRoleAsync(Member, MemberEmail, UserRole.InstanceAdmin));
+        Assert.IsNotNull(await _consoleUsers.SetEnabledAsync(Member, AdminEmail, false));
         Assert.IsNotNull(await _consoleUsers.RemoveAsync(Member, AdminEmail));
         Assert.IsNotNull(await _consoleUsers.AddAsync(null, "new@example.com"));
 
@@ -86,22 +86,22 @@ public class ConsoleUsersTests
         Assert.AreEqual(UserRole.Member, _users.GetRole("new@example.com"));
         CollectionAssert.Contains(_config.CurrentValue.AllowedEmails, "new@example.com");
 
-        Assert.IsNull(_consoleUsers.SetRole(Admin, "new@example.com", UserRole.InstanceAdmin));
+        Assert.IsNull(await _consoleUsers.SetRoleAsync(Admin, "new@example.com", UserRole.InstanceAdmin));
         Assert.AreEqual(UserRole.InstanceAdmin, _users.GetRole("new@example.com"));
     }
 
     [TestMethod]
-    public void TheReservedRole_CannotBeGiven()
+    public async Task TheReservedRole_CannotBeGiven()
     {
-        Assert.IsNotNull(_consoleUsers.SetRole(Admin, MemberEmail, UserRole.OrganizationAdmin));
+        Assert.IsNotNull(await _consoleUsers.SetRoleAsync(Admin, MemberEmail, UserRole.OrganizationAdmin));
         Assert.AreEqual(UserRole.Member, _users.GetRole(MemberEmail));
     }
 
     [TestMethod]
     public async Task TheLastInstanceAdmin_CannotBeDemotedDisabledOrRemoved_WhenTokenLoginIsOff()
     {
-        Assert.AreEqual(ConsoleUsers.LockOutMessage, _consoleUsers.SetRole(Admin, AdminEmail, UserRole.Member));
-        Assert.AreEqual(ConsoleUsers.LockOutMessage, _consoleUsers.SetEnabled(Admin, AdminEmail, false));
+        Assert.AreEqual(ConsoleUsers.LockOutMessage, await _consoleUsers.SetRoleAsync(Admin, AdminEmail, UserRole.Member));
+        Assert.AreEqual(ConsoleUsers.LockOutMessage, await _consoleUsers.SetEnabledAsync(Admin, AdminEmail, false));
         Assert.AreEqual(ConsoleUsers.LockOutMessage, await _consoleUsers.RemoveAsync(Admin, AdminEmail));
 
         Assert.IsTrue(_users.IsInstanceAdmin(AdminEmail));
@@ -109,35 +109,35 @@ public class ConsoleUsersTests
     }
 
     [TestMethod]
-    public void AnAdminWhoNeverSignedIn_DoesNotCountAsAWayBackIn()
+    public async Task AnAdminWhoNeverSignedIn_DoesNotCountAsAWayBackIn()
     {
         _users.SetRole("pending@example.com", UserRole.InstanceAdmin);
         _config.Set(Config([AdminEmail, MemberEmail, "pending@example.com"], false));
 
-        Assert.AreEqual(ConsoleUsers.LockOutMessage, _consoleUsers.SetRole(Admin, AdminEmail, UserRole.Member));
+        Assert.AreEqual(ConsoleUsers.LockOutMessage, await _consoleUsers.SetRoleAsync(Admin, AdminEmail, UserRole.Member));
     }
 
     [TestMethod]
-    public void WithASecondAdmin_TheFirstCanBeDemoted()
+    public async Task WithASecondAdmin_TheFirstCanBeDemoted()
     {
         _users.SetRole(MemberEmail, UserRole.InstanceAdmin);
 
-        Assert.IsNull(_consoleUsers.SetRole(Admin, AdminEmail, UserRole.Member));
+        Assert.IsNull(await _consoleUsers.SetRoleAsync(Admin, AdminEmail, UserRole.Member));
         Assert.AreEqual(UserRole.Member, _users.GetRole(AdminEmail));
     }
 
     [TestMethod]
-    public void WithTokenLoginOn_TheLastAdminCanBeDemoted()
+    public async Task WithTokenLoginOn_TheLastAdminCanBeDemoted()
     {
         _config.Set(Config([AdminEmail, MemberEmail], true));
 
-        Assert.IsNull(_consoleUsers.SetRole(Admin, AdminEmail, UserRole.Member));
+        Assert.IsNull(await _consoleUsers.SetRoleAsync(Admin, AdminEmail, UserRole.Member));
     }
 
     [TestMethod]
-    public void DisablingAUser_KeepsTheirCredentials()
+    public async Task DisablingAUser_KeepsTheirCredentials()
     {
-        Assert.IsNull(_consoleUsers.SetEnabled(Admin, MemberEmail, false));
+        Assert.IsNull(await _consoleUsers.SetEnabledAsync(Admin, MemberEmail, false));
 
         Assert.IsFalse(_users.IsEnabled(MemberEmail));
         Assert.AreEqual(0, _revoker.Revoked.Count, "a disable is undone by an enable, so nothing is revoked");

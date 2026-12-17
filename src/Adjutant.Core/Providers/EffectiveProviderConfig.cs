@@ -119,7 +119,11 @@ public static class EffectiveProviderConfig
             }
         }
 
-        return new EffectiveAccount(account.WithProviderConfig(merged), ProviderLinkStatus.Ok);
+        // The hosts the record allows travel with the account, so a provider that follows a
+        // redirect (the ICS feed) can hold every hop to the same policy as the configured URL.
+        var hostPatterns = provider.AllowedHosts.Concat(ProviderHosts(provider)).ToList();
+        return new EffectiveAccount(
+            account.WithProviderConfig(merged).WithProviderHostPatterns(hostPatterns), ProviderLinkStatus.Ok);
     }
 
     /// <summary>

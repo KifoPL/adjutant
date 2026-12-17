@@ -282,20 +282,44 @@ public sealed partial class AccountConfigurationService : IAccountConfigurationS
         var json = await File.ReadAllTextAsync(configPath, ct);
         var root = JsonNode.Parse(json)?.AsObject() ?? new JsonObject();
 
-        // Navigate Adjutant → Accounts, creating if missing
-        if (root["Adjutant"] is not JsonObject adjutant)
-        {
-            adjutant = new JsonObject();
-            root["Adjutant"] = adjutant;
-        }
+        // Navigate Adjutant → Accounts, creating if missing. The configuration binder matches
+        // names case-insensitively, so a hand-edited file may say "adjutant" or "accounts": use
+        // that section instead of adding a second one, which would make the file unloadable.
+        var adjutant = GetAdjutantSection(root);
 
-        if (adjutant["Accounts"] is not JsonArray accounts)
+        if (GetChild(adjutant, "Accounts") is not JsonArray accounts)
         {
+            RemoveProperty(adjutant, "Accounts");
             accounts = new JsonArray();
             adjutant["Accounts"] = accounts;
         }
 
         return (root, accounts);
+    }
+
+    /// <summary>The <c>Adjutant</c> section, whatever the case of its name; created when missing.</summary>
+    private static JsonObject GetAdjutantSection(JsonObject root)
+    {
+        if (GetChild(root, "Adjutant") is JsonObject adjutant)
+            return adjutant;
+
+        RemoveProperty(root, "Adjutant");
+        adjutant = new JsonObject();
+        root["Adjutant"] = adjutant;
+        return adjutant;
+    }
+
+    /// <summary>The value of a property, matching its name case-insensitively as the configuration binder does.</summary>
+    private static JsonNode? GetChild(JsonObject obj, string name)
+    {
+        if (obj[name] is { } exact)
+            return exact;
+        foreach (var (key, value) in obj)
+        {
+            if (string.Equals(key, name, StringComparison.OrdinalIgnoreCase))
+                return value;
+        }
+        return null;
     }
 
     private static async Task WriteConfigAsync(JsonObject root, CancellationToken ct)
@@ -339,11 +363,23 @@ public sealed partial class AccountConfigurationService : IAccountConfigurationS
         return null;
     }
 
-    /// <summary>Removes a property in PascalCase and in camelCase.</summary>
-    private static void RemoveProperty(JsonObject node, string pascalName)
+    /// <summary>
+    /// Removes a property in every spelling of its name (PascalCase, camelCase or any other case).
+    /// The configuration binder reads names case-insensitively, so two spellings of one name
+    /// would be duplicate keys and the file could no longer be loaded.
+    /// </summary>
+    private static void RemoveProperty(JsonObject node, string name)
     {
-        node.Remove(pascalName);
-        node.Remove(char.ToLowerInvariant(pascalName[0]) + pascalName[1..]);
+        foreach (var key in node.Select(kv => kv.Key)
+                     .Where(key => string.Equals(key, name, StringComparison.OrdinalIgnoreCase)).ToList())
+            node.Remove(key);
+    }
+
+    /// <summary>Sets a property, after removing every other spelling of its name.</summary>
+    private static void SetProperty(JsonObject node, string name, JsonNode? value)
+    {
+        RemoveProperty(node, name);
+        node[name] = value;
     }
 
     /// <summary>Copies the administrator's disable from the stored entry to its replacement.</summary>

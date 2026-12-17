@@ -150,8 +150,13 @@ else
         {
             if (await RequireAdminAsync() is not { } actor)
                 return;
-            await ProviderService.SetProviderEnabledAsync(provider.Id, !provider.Enabled);
-            Audit.ProviderChanged(actor, provider.Id, provider.Enabled ? "disabled" : "enabled");
+            // The button shows the state the page loaded. The store compares with the stored
+            // state, so a page that is old changes nothing and logs nothing it did not do.
+            var enable = !provider.Enabled;
+            if (await ProviderService.SetProviderEnabledAsync(provider.Id, enable))
+                Audit.ProviderChanged(actor, provider.Id, enable ? "enabled" : "disabled");
+            else
+                _error = $"{provider.Id} was already {(enable ? "enabled" : "disabled")} (another change came first). The list is up to date now.";
             await LoadAsync();
         }
         catch (Exception ex)

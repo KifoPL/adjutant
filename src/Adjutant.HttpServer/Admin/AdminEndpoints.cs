@@ -1,9 +1,11 @@
 using Adjutant.Auth;
 using Adjutant.Core.Configuration;
 using Adjutant.Core.Models;
+using Adjutant.Core.Security;
 using Adjutant.Core.Services;
 using Adjutant.HttpServer.BlazorAdmin;
 using Microsoft.AspNetCore.Http.Extensions;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 
 namespace Adjutant.HttpServer.Admin;
@@ -56,7 +58,8 @@ public static class AdminEndpoints
     /// <summary>
     /// List all configured accounts with their basic info (no secrets).
     /// </summary>
-    private static async Task<IResult> ListAccounts(HttpContext context, ConsoleAccess access, IAccountRegistry accountRegistry)
+    private static async Task<IResult> ListAccounts(
+        HttpContext context, ConsoleAccess access, IAccountRegistry accountRegistry, [FromServices] IAccountOwnerStatus owners)
     {
         var actor = access.Resolve(context);
         var accounts = ConsoleAccess.Visible(actor, await accountRegistry.GetAllAccountsAsync(), ConsoleAccountAccess.Metadata);
@@ -70,12 +73,12 @@ public static class AdminEndpoints
                 domains = a.Domains,
                 enabled = a.Enabled,
                 adminDisabled = a.AdminDisabled,
-                status = AccountActivity.Describe(AccountActivity.Check(a)),
+                status = AccountActivity.Describe(ConsoleAccess.Status(a, owners)),
                 priority = a.Priority,
                 providerId = a.ProviderId,
                 permissions = DescribePermissions(a)
             }
-            : DescribeMetadata(a));
+            : DescribeMetadata(a, owners));
 
         return Results.Ok(new { accounts = response });
     }
@@ -84,7 +87,7 @@ public static class AdminEndpoints
     /// What an instance administrator sees of another user's account: who owns it, which
     /// provider it uses and whether it is on. Nothing about its mailbox or its sign-in.
     /// </summary>
-    private static object DescribeMetadata(AccountInfo account) => new
+    private static object DescribeMetadata(AccountInfo account, IAccountOwnerStatus owners) => new
     {
         id = account.Id,
         owner = account.Owner,
@@ -92,7 +95,7 @@ public static class AdminEndpoints
         providerId = account.ProviderId,
         enabled = account.Enabled,
         adminDisabled = account.AdminDisabled,
-        status = AccountActivity.Describe(AccountActivity.Check(account))
+        status = AccountActivity.Describe(ConsoleAccess.Status(account, owners))
     };
 
     private static IResult NotFound(string accountId) =>
@@ -176,6 +179,7 @@ public static class AdminEndpoints
         HttpContext context,
         ConsoleAccess access,
         IAccountRegistry accountRegistry,
+        [FromServices] IAccountOwnerStatus owners,
         DeviceCodeAuthManager authManager)
     {
         var actor = access.Resolve(context);
@@ -186,7 +190,7 @@ public static class AdminEndpoints
         var account = lookup.Account!;
         // Another user's account: metadata only, and never its sign-in (the device code).
         if (!ConsoleAccess.Can(actor, account, ConsoleAccountAction.View))
-            return Results.Ok(DescribeMetadata(account));
+            return Results.Ok(DescribeMetadata(account, owners));
 
         var flowStatus = authManager.GetFlowStatus(account.Id);
 
@@ -198,7 +202,7 @@ public static class AdminEndpoints
             provider = account.Provider,
             enabled = account.Enabled,
             adminDisabled = account.AdminDisabled,
-            status = AccountActivity.Describe(AccountActivity.Check(account)),
+            status = AccountActivity.Describe(ConsoleAccess.Status(account, owners)),
             permissions = DescribePermissions(account),
             authFlow = flowStatus.Status != "not_found" ? flowStatus : null
         });

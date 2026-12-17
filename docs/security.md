@@ -238,10 +238,17 @@ each call, so a change applies at once.
   whole-domain entry), becomes an instance administrator. So nothing changes for current users.
   The store then records that the upgrade ran. Addresses that you add later are members.
 - **Claim.** The person who claims a fresh server with the claim code is an instance administrator.
-- **No administrator left.** While the server has no reachable instance administrator, the first
+- **No administrator left.** While the server has no instance administrator at all, the first
   allow-listed user who signs in and has no user record yet becomes one. An example is an upgrade
-  with only a whole-domain entry on the list. An address that an administrator added on the
-  **Users** page has a record, so it keeps the role that it was given.
+  with only a whole-domain entry on the list. Any enabled instance administrator on the allow-list
+  stops this, also one who has never signed in with a provider or whose provider was removed:
+  that administrator gets back in with the admin token, and a stranger from the domain must not
+  take the role first. An address that an administrator added on the **Users** page has a record,
+  so it keeps the role that it was given.
+- **Downgrade.** The roles and disable flags are also kept in `admin-users.roles.json`. A build
+  from before roles rewrites `admin-users.json` without them; the next start of a version with
+  roles restores them from that file instead of running the upgrade again (which would make every
+  listed member an instance administrator).
 
 **What a member can do:**
 
