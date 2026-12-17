@@ -353,7 +353,8 @@ public sealed class AdminSignInProcessor
                 return Deny(context, "unclaimable");
             }
 
-            var token = _pending.Add(normalizedEmail, scheme, subject, LocalReturnUrl.Sanitize(context.ReturnUri));
+            var token = _pending.Add(normalizedEmail, scheme, subject, LocalReturnUrl.Sanitize(context.ReturnUri),
+                config.GetProvider(scheme)?.Authority);
             _logger.LogInformation(
                 "A sign-in verified by {Scheme} is awaiting the claim code.", scheme);
 
@@ -378,8 +379,14 @@ public sealed class AdminSignInProcessor
 
         // An address that an administrator added (it has a record) keeps the role it was given.
         var provisioned = _users.Find(normalizedEmail) is not null;
-        if (_users.RecordSignIn(normalizedEmail, scheme, subject) == AdminSignInResult.SubjectMismatch)
-            return Deny(context, "subject");
+        // The authority from the configuration is the one that the handler used for this sign-in.
+        switch (_users.RecordSignIn(normalizedEmail, scheme, subject, config.GetProvider(scheme)?.Authority))
+        {
+            case AdminSignInResult.SubjectMismatch:
+                return Deny(context, "subject");
+            case AdminSignInResult.AuthorityMismatch:
+                return Deny(context, "authority");
+        }
 
         if (!provisioned)
             PromoteWhenNoAdminIsLeft(normalizedEmail, config);

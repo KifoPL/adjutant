@@ -160,7 +160,7 @@ public class ReauthenticateAccountCommand : AsyncCommand<ReauthenticateAccountCo
                         return 1;
                     }
 
-                    AnsiConsole.MarkupLine($"[yellow]Reauthenticating '{Markup.Escape(lender.Id)}' with Files.Read scope for '{Markup.Escape(borrower.Id)}'...[/]");
+                    AnsiConsole.MarkupLine($"[yellow]Reauthenticating '{Markup.Escape(lender.Id)}' for '{Markup.Escape(borrower.Id)}'...[/]");
                     AnsiConsole.WriteLine();
                     return await ReauthenticateMicrosoftAccountAsync(lender, allAccounts);
                 }
@@ -249,17 +249,18 @@ public class ReauthenticateAccountCommand : AsyncCommand<ReauthenticateAccountCo
             return 1;
         }
 
-        // Start from the base Outlook.com scopes (common subset for both M365 and personal accounts)
-        var scopeList = new List<string>(Adjutant.Core.Constants.OutlookComScopes.Default);
-
-        // Check if any JSON calendar accounts reference this account for OneDrive access
-        if (CredentialDelegation.FindBorrowers(allAccounts, account).Count > 0)
+        // The same rule as the server: scopes that the account or its provider record sets are the
+        // limit. Without them, the base scopes, plus Files.Read when JSON calendar accounts borrow
+        // this account's credentials.
+        var hasBorrowers = CredentialDelegation.FindBorrowers(allAccounts, account).Count > 0;
+        var scopes = Adjutant.Core.Providers.AccountScopes.ForMicrosoftSignIn(account, hasBorrowers);
+        if (hasBorrowers)
         {
-            scopeList.Add("Files.Read");
-            AnsiConsole.MarkupLine("[yellow]Including Files.Read scope (needed by JSON calendar accounts using this account's credentials).[/]");
+            AnsiConsole.MarkupLine(Adjutant.Core.Providers.AccountScopes.IncludesFilesRead(scopes)
+                ? "[yellow]Including Files.Read scope (needed by JSON calendar accounts using this account's credentials).[/]"
+                : "[yellow]Warning: JSON calendar accounts use this account's credentials, but its scopes do not include " +
+                  "Files.Read. Add Files.Read to the scopes of the account or its provider record to let them read OneDrive.[/]");
         }
-
-        var scopes = scopeList.ToArray();
 
         if (provider == "outlook.com")
         {

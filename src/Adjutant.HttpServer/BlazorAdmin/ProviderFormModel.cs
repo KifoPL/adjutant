@@ -123,6 +123,10 @@ public class ProviderFormModel
                 break;
             case ProviderTypes.Google:
                 Set("clientId", ClientId);
+                // The form has no scopes field for Google. A value that was added by hand in the
+                // file is written back unchanged, because "scopes" is a form key and is not kept
+                // with the other settings.
+                Set("scopes", Scopes);
                 break;
             case ProviderTypes.Imap:
                 Set("imapHost", ImapHost);
@@ -139,9 +143,10 @@ public class ProviderFormModel
                 Set("carddavUrl", CardDavUrl);
                 break;
             case ProviderTypes.Json:
-                // The app registration that OneDrive-backed JSON accounts sign in with. The form
-                // has no fields for it, so the loaded values are written back unchanged; without
-                // this, saving the record (even a rename) would drop them and break those accounts.
+                // The app registration that OneDrive-backed JSON accounts sign in with. "tenantId"
+                // and "clientId" are form keys, so they are not kept with the other settings and
+                // must be written here; without this, saving the record would drop them and break
+                // those accounts.
                 Set("tenantId", TenantId);
                 Set("clientId", ClientId);
                 break;

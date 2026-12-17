@@ -190,6 +190,22 @@ verified email addresses.
 - **Subject binding.** The provider's subject is pinned on first sign-in and required to match
   afterwards. The allow-list is by email, and an email address can be reassigned to a different
   person; without binding, that reassignment would inherit console access.
+- **Authority binding.** The first sign-in also pins the OIDC authority of the provider (its
+  `Authority` setting). A subject is unique only at one authority, so a later sign-in through a
+  different authority is refused, also when it presents the bound subject. Before the
+  comparison, the server trims the value, removes a trailing slash, and lower-cases the scheme and
+  the host; the path (for example an Entra tenant) must match. A record from before this check
+  takes the authority of its next sign-in. If you move a provider to a different authority (for
+  example from the Entra `common` endpoint to one tenant), every user that it bound is refused.
+  To let them in again, remove the `authority` value of their records in `admin-users.json` on
+  the host and restart.
+- **Removal keeps the binding.** Removing a user from the allow-list keeps their record, with the
+  provider, the authority and the subject. If the address is added again, it must sign in with
+  the same provider account. So an instance administrator cannot remove a member, add the address
+  again and bind their own identity to it, and cannot take over an address by pointing the
+  provider at an issuer that they control. The console has no action that resets a binding. When
+  an address passes to a new person, remove the record of that address from `admin-users.json` on
+  the host and restart.
 - **No cookie for an unauthorized identity.** The allow-list check runs inside the OIDC
   `OnTicketReceived` event, before any cookie is issued, so a refused sign-in leaves no session
   behind.
@@ -231,7 +247,11 @@ mail, tokens, sign-in or MCP tools. This keeps honest administrators away from o
 it does not protect members from a dishonest one. An instance administrator configures the
 sign-in providers, the users and the provider records, which decide which server a member's
 password goes to, so an instance administrator must be someone the members trust with their
-accounts. Every console page and every `/admin/*` endpoint asks one component
+accounts. The console blocks the direct ways to sign in as a member (remove and add the address
+again, or change the provider authority; see [Authority binding](#admin-console-sign-in)). It
+does not block the provider-record route: an instance administrator can point an IMAP, Exchange
+or DAV record at a server that they control and collect the password that a member enters for
+it. Members must trust instance administrators for this reason. Every console page and every `/admin/*` endpoint asks one component
 (`ConsoleAccess`) about the actor. It reads the role and the enabled state from the user store on
 each call, so a change applies at once.
 
@@ -301,9 +321,11 @@ A role can be set before the user signs in for the first time. Each row shows th
   OAuth tokens and attachment links stop working, and the user's accounts become inactive
   (`ownerDisabled`). Nothing is revoked, so **Enable** restores all of it.
 - **Remove** takes the entry off the allow-list. Every user who can no longer sign in after that
-  loses their user record (and so their subject binding), their MCP API keys (revoked) and their
-  connected-app approvals and tokens (revoked). Their accounts stay. An instance administrator
-  can delete them on **All accounts**.
+  becomes a member and loses their MCP API keys (revoked) and their connected-app approvals and
+  tokens (revoked). Their user record stays, with its subject binding, and the **Users** page
+  does not show it. If the address is added again, it is a member, and it must sign in with the
+  same provider account as before. Their accounts stay. An instance administrator can delete them
+  on **All accounts**.
 
 **Last-admin guard.** The **Users** page and **Settings** refuse a change that would leave no way
 into the console. A change is refused when `AdminAuth:AllowTokenLogin` is `false`, an instance

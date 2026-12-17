@@ -19,7 +19,14 @@ public enum AdminSignInResult
     /// The address has been reassigned to a different person, or a second provider is asserting
     /// the same address. Either way the sign-in must be refused.
     /// </summary>
-    SubjectMismatch
+    SubjectMismatch,
+
+    /// <summary>
+    /// Known address, but the provider's authority differs from the one bound on first sign-in.
+    /// A subject is unique only at one authority, so a different authority could assert the
+    /// bound subject for another person. The sign-in must be refused.
+    /// </summary>
+    AuthorityMismatch
 }
 
 /// <summary>
@@ -91,12 +98,13 @@ public sealed class AdminUserStore : IAdminUserStore
         }
     }
 
-    public AdminSignInResult RecordSignIn(string email, string provider, string? subject)
+    public AdminSignInResult RecordSignIn(string email, string provider, string? subject, string? authority = null)
     {
         var normalized = AdminEmailAllowList.Normalize(email)
             ?? throw new ArgumentException("An email address is required.", nameof(email));
 
         var now = DateTimeOffset.UtcNow;
+        authority = NormalizeAuthority(authority);
 
         lock (_gate)
         {
@@ -108,6 +116,7 @@ public sealed class AdminUserStore : IAdminUserStore
                     Email = normalized,
                     Provider = provider,
                     Subject = subject,
+                    Authority = authority,
                     FirstSeenUtc = now,
                     LastSeenUtc = now
                 });
@@ -132,6 +141,16 @@ public sealed class AdminUserStore : IAdminUserStore
                 return AdminSignInResult.SubjectMismatch;
             }
 
+            // The same rule for the authority: a record without one adopts the current authority.
+            if (existing.Authority is not null && authority is not null &&
+                !string.Equals(NormalizeAuthority(existing.Authority), authority, StringComparison.Ordinal))
+            {
+                _logger.LogWarning(
+                    "Refused admin sign-in: {Provider} now uses an authority that does not " +
+                    "match the one bound at first sign-in.", provider);
+                return AdminSignInResult.AuthorityMismatch;
+            }
+
             // A record that an administrator wrote before the first sign-in (role or disable)
             // has no provider yet. This sign-in is its first one.
             var first = !existing.HasSignedIn;
@@ -139,12 +158,31 @@ public sealed class AdminUserStore : IAdminUserStore
             {
                 Provider = provider,
                 Subject = existing.Subject ?? subject,
+                Authority = existing.Authority ?? authority,
                 FirstSeenUtc = first ? now : existing.FirstSeenUtc,
                 LastSeenUtc = now
             };
             Save();
             return first ? AdminSignInResult.FirstSignIn : AdminSignInResult.Recognized;
         }
+    }
+
+    /// <summary>
+    /// Makes an authority comparable: trims it, removes a trailing slash, and lower-cases the
+    /// scheme and the host of an absolute URL. The path stays as it is (for example the tenant
+    /// of Microsoft Entra). Returns null for an empty value.
+    /// </summary>
+    public static string? NormalizeAuthority(string? authority)
+    {
+        var trimmed = authority?.Trim().TrimEnd('/');
+        if (string.IsNullOrEmpty(trimmed))
+            return null;
+
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+            return trimmed;
+
+        // Uri lower-cases the scheme and the host, and drops a default port.
+        return (uri.GetLeftPart(UriPartial.Authority) + uri.AbsolutePath).TrimEnd('/');
     }
 
     public bool Remove(string email)
@@ -266,7 +304,8 @@ public sealed class AdminUserStore : IAdminUserStore
 
     private void Load()
     {
-        if (File.Exists(_filePath))
+        var loaded = File.Exists(_filePath);
+        if (loaded)
         {
             try
             {
@@ -285,7 +324,7 @@ public sealed class AdminUserStore : IAdminUserStore
             }
         }
 
-        RestoreRolesAfterDowngrade();
+        RestoreRolesAfterDowngrade(loaded);
     }
 
     /// <summary>
@@ -301,8 +340,15 @@ public sealed class AdminUserStore : IAdminUserStore
     /// and disables are restored from the roles file. Without this, <see cref="MigrateRoles"/>
     /// would run again and make every allow-listed address an instance administrator, members
     /// added since the upgrade included, and every disabled user would be enabled again.
+    ///
+    /// When an older build wrote the user store, a roles entry without a user is a user that the
+    /// older build removed. That entry is not restored: an administrator who was removed must not
+    /// come back as an administrator when the address is added again. The roles file is then
+    /// written again from the users, so the entry goes away. When the user store is missing, every
+    /// entry is restored, because there is no user list to compare with.
     /// </summary>
-    private void RestoreRolesAfterDowngrade()
+    /// <param name="userStoreLoaded">True when the user store file was there and was read.</param>
+    private void RestoreRolesAfterDowngrade(bool userStoreLoaded)
     {
         if (_version >= RolesVersion || !File.Exists(RolesFilePath))
             return;
@@ -331,10 +377,10 @@ public sealed class AdminUserStore : IAdminUserStore
                     continue;
 
                 var index = _users.FindIndex(u => u.Email == email);
-                if (index < 0)
-                    _users.Add(new AdminUser { Email = email, Role = entry.Role, Enabled = entry.Enabled });
-                else
+                if (index >= 0)
                     _users[index] = _users[index] with { Role = entry.Role, Enabled = entry.Enabled };
+                else if (!userStoreLoaded)
+                    _users.Add(new AdminUser { Email = email, Role = entry.Role, Enabled = entry.Enabled });
             }
 
             _version = RolesVersion;

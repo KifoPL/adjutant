@@ -62,6 +62,10 @@ public sealed class ConsoleUsers(
     /// <summary>
     /// Adds an address (or <c>@domain</c>) to the allow-list. A new address is a member; its
     /// record is written now, so it can never be taken for an address from before roles.
+    /// An address that was removed before keeps its record: it comes back as a member, and it
+    /// must sign in with the same provider account as before. The console has no action that
+    /// resets this binding. When an address passes to a new person, the operator removes the
+    /// record from <c>admin-users.json</c> on the host.
     /// Returns an error to show, or null.
     /// </summary>
     public async Task<string?> AddAsync(ConsoleActor? actor, string entry, CancellationToken ct = default)
@@ -130,8 +134,10 @@ public sealed class ConsoleUsers(
 
     /// <summary>
     /// Removes an entry from the allow-list. Every user who can no longer sign in afterwards
-    /// loses their record (so their subject binding), their API keys and their connected-app
-    /// approvals. Their accounts stay; an administrator can delete them.
+    /// becomes a member and loses their API keys and their connected-app approvals. Their
+    /// record stays, with its provider, authority and subject. Without it, an administrator
+    /// could remove a member, add the address again and bind their own identity to it at the
+    /// next sign-in. Their accounts stay; an administrator can delete them.
     /// </summary>
     public async Task<string?> RemoveAsync(ConsoleActor? actor, string entry, CancellationToken ct = default)
     {
@@ -168,7 +174,10 @@ public sealed class ConsoleUsers(
             var (revokedKeys, revokedApps) = await revoker.RevokeAllAsync(user.Email, ct);
             keys += revokedKeys;
             apps += revokedApps;
-            users.Remove(user.Email);
+            // Not guarded: the removal above was. The user cannot sign in any more, so the
+            // demotion cannot lock anyone out, and it must always happen: a kept record with
+            // the old role would make the address an administrator again when it is added back.
+            users.SetRole(user.Email, UserRole.Member);
         }
 
         audit.UserRemoved(actor, normalized, keys, apps);

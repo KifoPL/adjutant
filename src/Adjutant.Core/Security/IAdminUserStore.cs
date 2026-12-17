@@ -22,12 +22,18 @@ public interface IAdminUserStore
     AdminUser? Find(string? email);
 
     /// <summary>
-    /// Records a successful provider authentication and enforces subject binding. A
-    /// <see cref="AdminSignInResult.SubjectMismatch"/> result means the sign-in must be refused.
+    /// Records a successful provider authentication and enforces the binding of the subject and
+    /// the authority. A <see cref="AdminSignInResult.SubjectMismatch"/> or
+    /// <see cref="AdminSignInResult.AuthorityMismatch"/> result means the sign-in must be refused.
     /// </summary>
-    AdminSignInResult RecordSignIn(string email, string provider, string? subject);
+    /// <param name="authority">The OIDC authority of the provider now. Null when it is not known.</param>
+    AdminSignInResult RecordSignIn(string email, string provider, string? subject, string? authority = null);
 
-    /// <summary>Forgets a user, unbinding their subject. Returns false when unknown.</summary>
+    /// <summary>
+    /// Forgets a user, unbinding their subject. Returns false when unknown. The console does not
+    /// use this: removal from the allow-list keeps the record, so that nobody can bind their own
+    /// identity to the address of a removed user.
+    /// </summary>
     bool Remove(string email);
 
     /// <summary>

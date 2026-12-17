@@ -73,6 +73,25 @@ public class ProviderFormTests
     }
 
     [TestMethod]
+    public void ProviderForm_KeepsTheScopesOfAGoogleRecord()
+    {
+        // The form shows no scopes field for Google, but "scopes" is a form key, so it is not
+        // kept with the other settings. A value added by hand in the file must survive a save.
+        var stored = new ProviderDefinition
+        {
+            Id = "family-google", DisplayName = "Family Google", Type = "google",
+            Settings = new() { ["clientId"] = "client-1", ["scopes"] = "https://www.googleapis.com/auth/gmail.readonly" }
+        };
+
+        var form = ProviderFormModel.FromDefinition(stored);
+        form.DisplayName = "Renamed";
+        var definition = form.ToDefinition();
+
+        Assert.AreEqual("https://www.googleapis.com/auth/gmail.readonly", definition.Settings["scopes"]);
+        Assert.AreEqual("client-1", definition.Settings["clientId"]);
+    }
+
+    [TestMethod]
     public void NewAccountWithARecord_StoresOnlyItsOwnValues()
     {
         var form = new CreateAccountFormModel

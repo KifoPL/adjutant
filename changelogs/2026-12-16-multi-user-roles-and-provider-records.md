@@ -54,6 +54,22 @@ to provider records:
 - Accounts that were created with a provider record store no inline provider settings (for example
   no client ID or server host). They do not work on an older build. Migrated accounts do.
 - An older build ignores `AdminDisabled` and provider records.
+- An older build drops the bound `authority` of each user when it rewrites `admin-users.json`.
+  After the upgrade, the next sign-in of each user binds it again.
+- A user that an older build removed is not restored from `admin-users.roles.json`. If you add the
+  address again, it is a member.
+
+### Removed users keep their binding
+
+- Removing a user from the allow-list now keeps their record in `admin-users.json`, with the bound
+  provider, authority and subject. The user becomes a member. If the address is added again, it is
+  a member and must sign in with the same provider account as before.
+- The console has no action that resets a binding. When an address passes to a new person (for
+  example a reused mailbox), stop the server, remove the record of that address from
+  `admin-users.json` on the host, and start the server again.
+- When you move a sign-in provider to a different authority (for example from the Entra `common`
+  endpoint to one tenant), every user that the old authority bound is refused. Remove the
+  `authority` value of their records in `admin-users.json` on the host, and restart.
 
 ## What changed
 
@@ -125,6 +141,26 @@ to provider records:
   started it.
 - **Audit log.** Console administration writes `Audit:` log lines that name users by a hashed audit
   ID (`user-` and 12 hex digits), never by email address. The **Users** page shows each user's ID.
+- **Sign-in impersonation is blocked.** Two ways for an instance administrator to sign in as a
+  member are closed. Removal keeps the user's subject binding, so a remove and add again does not
+  let a new identity bind to the address. The first sign-in also binds the authority of the
+  provider, and a sign-in through a different authority is refused ("That email address is bound
+  to an account at a different identity provider"). The provider-record route stays: an
+  administrator can point an IMAP, Exchange or DAV record at a server that they control. Members
+  must still trust instance administrators (see [Console roles](../docs/security.md#console-roles)).
+- **Roles restore after a downgrade.** A roles entry for a user that the older build removed is no
+  longer added back with its old role. Before, a removed administrator came back as an
+  administrator when the address was added again.
+- **Device-code scopes.** When a Microsoft 365 or Outlook.com record (or account) sets `scopes`, the
+  device-code sign-in asks for exactly those scopes and `offline_access`. It no longer adds
+  `Files.Read` for JSON calendar accounts that borrow the credential; the server logs a warning
+  instead. Add `Files.Read` to the scopes if those accounts need it.
+- **CLI reauth scopes.** `reauth` of a Microsoft 365 or Outlook.com account uses the same rule: the
+  configured `scopes` (plus `offline_access`) are the limit, and it adds `Files.Read` only when no
+  scopes are set.
+- **Google records keep `scopes`.** Saving a Google provider record in the console keeps a `scopes`
+  value that was added by hand in the file.
+- **Dependencies.** `Microsoft.Bcl.Cryptography` is pinned to 10.0.16, for GHSA-jhxf-6qff-p2jg.
 - **CLI.** The CLI merges provider records as the server does. `list-accounts` has a **Provider
   Record** column. `test-account` and `reauth` stop when the record cannot be used. When an
   `add-*-account` command replaces an account and the record would change or refuse the new values,

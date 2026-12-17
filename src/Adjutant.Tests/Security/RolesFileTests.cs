@@ -73,6 +73,30 @@ public class RolesFileTests
     }
 
     [TestMethod]
+    public void AfterADowngrade_AUserThatTheOlderBuildRemoved_IsNotRestored()
+    {
+        // The older build removed a second administrator. The roles file still names them as an
+        // administrator. If the restore added them back, adding the address again (which does
+        // not change the role of a known address) would make them an administrator again.
+        var upgraded = UpgradedStore();
+        upgraded.RecordSignIn("gone@example.com", "google", "g");
+        upgraded.SetRole("gone@example.com", UserRole.InstanceAdmin);
+        RewriteAsAnOlderBuild();
+
+        var store = CreateStore();
+
+        Assert.IsNull(store.Find("gone@example.com"), "the removed user is not added back");
+        Assert.AreEqual(UserRole.Member, store.GetRole("gone@example.com"));
+        Assert.AreEqual(UserRole.InstanceAdmin, store.GetRole("admin@example.com"), "the other users are restored");
+        Assert.IsFalse(store.IsEnabled("off@example.com"));
+        StringAssert.DoesNotMatch(File.ReadAllText(store.RolesFilePath), new System.Text.RegularExpressions.Regex("gone@"),
+            "the roles file is written again from the users");
+
+        // The next start reads a current store and a matching roles file.
+        Assert.IsNull(CreateStore().Find("gone@example.com"));
+    }
+
+    [TestMethod]
     public void AfterTheStoreIsRemoved_TheRolesAreRestored()
     {
         UpgradedStore();

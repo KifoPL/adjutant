@@ -28,4 +28,30 @@ public static class AccountScopes
 
     /// <summary>The configured scopes, or <paramref name="defaults"/> when the account sets none.</summary>
     public static string[] Resolve(AccountInfo account, string[] defaults) => FromConfig(account) ?? defaults;
+
+    /// <summary>
+    /// The scopes that an interactive or device-code sign-in of a Microsoft account asks for.
+    /// When the account (or its provider record) sets scopes, they are the limit: only
+    /// <c>offline_access</c> is added, for refresh tokens. When it sets none, the base scopes are
+    /// used (<see cref="Constants.OutlookComScopes.Default"/> is the common subset of Microsoft 365
+    /// and Outlook.com), with <c>Files.Read</c> when JSON calendar accounts borrow the credential.
+    /// The server and the CLI both use this rule.
+    /// </summary>
+    /// <param name="hasBorrowers">True when JSON calendar accounts borrow the credential of the account.</param>
+    public static string[] ForMicrosoftSignIn(AccountInfo account, bool hasBorrowers)
+    {
+        var configured = FromConfig(account);
+        var scopes = new List<string>(configured ?? Constants.OutlookComScopes.Default);
+        if (!scopes.Contains("offline_access", StringComparer.OrdinalIgnoreCase))
+            scopes.Add("offline_access");
+
+        if (configured is null && hasBorrowers && !scopes.Contains("Files.Read", StringComparer.OrdinalIgnoreCase))
+            scopes.Add("Files.Read");
+
+        return scopes.ToArray();
+    }
+
+    /// <summary>True when <paramref name="scopes"/> lets the account read OneDrive files for a borrower.</summary>
+    public static bool IncludesFilesRead(IEnumerable<string> scopes) =>
+        scopes.Contains("Files.Read", StringComparer.OrdinalIgnoreCase);
 }

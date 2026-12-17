@@ -166,7 +166,35 @@ public class ReachableAdminTests
         }
     }
 
+    [TestMethod]
+    public async Task ASignInThroughADifferentAuthority_IsRefused()
+    {
+        await SignInAsync("first@team.example", "s1");
+        Assert.AreEqual("https://accounts.google.com", _users.Find("first@team.example")!.Authority,
+            "the first sign-in binds the authority of the provider");
+
+        // An administrator points the provider at an issuer that they control, which can assert
+        // the bound subject.
+        _config.CurrentValue.Providers["google"].Authority = "https://idp.attacker.example";
+        var refused = await TrySignInAsync("first@team.example", "s1");
+
+        Assert.IsNotNull(refused.Result, "the sign-in is refused");
+        StringAssert.Contains(refused.Response.Headers.Location.ToString(), "error=authority");
+
+        // The same authority with another spelling is the same authority.
+        _config.CurrentValue.Providers["google"].Authority = "HTTPS://Accounts.Google.com/";
+        await SignInAsync("first@team.example", "s1");
+    }
+
     private async Task<ClaimsPrincipal> SignInAsync(string email, string subject)
+    {
+        var context = await TrySignInAsync(email, subject);
+
+        Assert.IsNull(context.Result, "the sign-in is admitted");
+        return context.Principal!;
+    }
+
+    private async Task<TicketReceivedContext> TrySignInAsync(string email, string subject)
     {
         var principal = new ClaimsPrincipal(new ClaimsIdentity(
             [new Claim(ClaimTypes.Email, email), new Claim("sub", subject)], "test"));
@@ -177,9 +205,7 @@ public class ReachableAdminTests
             new AuthenticationTicket(principal, new AuthenticationProperties(), "google"));
 
         await _processor.OnTicketReceivedAsync(context, "google");
-
-        Assert.IsNull(context.Result, "the sign-in is admitted");
-        return context.Principal!;
+        return context;
     }
 
     private sealed class NoClaimCode : IAdminClaimCodeService

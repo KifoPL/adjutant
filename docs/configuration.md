@@ -1106,6 +1106,10 @@ keeps working, so both forms are valid. Because the encryption is tied to that k
 - The provider's subject identifier is bound on first sign-in and must match on later ones. An
   email address is not a permanent identifier, so this is what stops a reassigned address from
   inheriting console access. Clear it by removing the user from `admin-users.json`.
+- The provider's authority (its `Authority` setting) is bound on first sign-in too, and must match
+  on later ones. The comparison ignores surrounding spaces, a trailing slash and the case of the
+  scheme and the host. If you move a provider to a different authority, remove the `authority`
+  value of its users in `admin-users.json` and restart; otherwise their sign-ins are refused.
 
 #### Managing users
 
@@ -1117,9 +1121,12 @@ An instance administrator manages users on the **Users** page (it replaced the a
 - **Role**: Member or Instance administrator.
 - **Disable** stops the user's sign-in, console session, MCP API keys, OAuth tokens and attachment
   links, and makes the user's accounts inactive. It revokes nothing, so **Enable** restores it.
-- **Remove** takes the entry off the allow-list. Every user who can no longer sign in loses their
-  record in `admin-users.json` (so their subject binding), their MCP API keys and their
-  connected-app approvals. Their accounts stay.
+- **Remove** takes the entry off the allow-list. Every user who can no longer sign in becomes a
+  member and loses their MCP API keys and their connected-app approvals. Their record in
+  `admin-users.json` stays, with the subject binding, so an address that is added again must sign
+  in with the same provider account. The console cannot reset a binding: when an address passes to
+  a new person, remove its record from `admin-users.json` on the host and restart. Their accounts
+  stay.
 
 A change takes effect on the user's next request. An open console page ends within about a
 minute. No restart is needed. The page refuses a change that would leave no instance administrator
@@ -1131,7 +1138,8 @@ every allow-listed address as a full administrator again, does not know about di
 writes the file again without them. The roles and disable flags are also written to
 `admin-users.roles.json`, which older builds do not touch. When a version with roles starts and
 finds a user store without its `Version` (after a downgrade, or after the file was removed), it
-restores the roles and disable flags from that file. Back up both files together.
+restores the roles and disable flags from that file. A user that the older build removed is not
+added back. Back up both files together.
 
 #### Session cookie and rate limits
 

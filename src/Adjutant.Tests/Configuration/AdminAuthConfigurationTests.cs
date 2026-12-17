@@ -129,7 +129,7 @@ public class AdminAuthConfigurationTests
         public IReadOnlyList<AdminUser> List() =>
             Users.GroupBy(u => u.Email).Select(g => g.Last()).ToList();
         public AdminUser? Find(string? email) => null;
-        public AdminSignInResult RecordSignIn(string email, string provider, string? subject) =>
+        public AdminSignInResult RecordSignIn(string email, string provider, string? subject, string? authority = null) =>
             throw new NotSupportedException();
         public bool Remove(string email) => throw new NotSupportedException();
     }

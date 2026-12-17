@@ -6,7 +6,9 @@ namespace Adjutant.Core.Security;
 /// <summary>
 /// A console user: an address on the sign-in allow-list, with its role and state. A record is
 /// written at the first sign-in, or before it when an administrator sets the role or disables
-/// the address. It also keeps the identity provider and subject that the first sign-in bound.
+/// the address. It also keeps the identity provider, authority and subject that the first
+/// sign-in bound. Removal from the allow-list keeps the record (as a member), so the binding
+/// stays: an address that is added again must sign in as the same person.
 /// </summary>
 public sealed record AdminUser
 {
@@ -26,6 +28,15 @@ public sealed record AdminUser
     /// is later reassigned to a different person no longer inherits console access.
     /// </summary>
     public string? Subject { get; init; }
+
+    /// <summary>
+    /// The OIDC authority (issuer) of the provider that bound <see cref="Subject"/>. A subject is
+    /// unique only at one authority, so later sign-ins must come from the same authority. When an
+    /// administrator points the provider at a different authority, the subject check alone does
+    /// not stop the new authority from asserting any subject. Null in records from before this
+    /// check; the next sign-in binds the current authority.
+    /// </summary>
+    public string? Authority { get; init; }
 
     /// <summary>The console role. Records from before roles existed read as <see cref="UserRole.Member"/>
     /// until the one-time upgrade (<see cref="IAdminUserStore.MigrateRoles"/>) runs.</summary>

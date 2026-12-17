@@ -144,13 +144,70 @@ public class ConsoleUsersTests
     }
 
     [TestMethod]
-    public async Task RemovingAUser_RevokesTheirKeysAndApps_AndForgetsTheRecord()
+    public async Task RemovingAUser_RevokesTheirKeysAndApps_AndKeepsTheirBinding()
     {
+        _users.RecordSignIn(MemberEmail, "google", "member-sub", "https://accounts.google.com");
+
         Assert.IsNull(await _consoleUsers.RemoveAsync(Admin, MemberEmail));
 
         CollectionAssert.AreEqual(new[] { MemberEmail }, _revoker.Revoked);
-        Assert.IsNull(_users.Find(MemberEmail));
         CollectionAssert.DoesNotContain(_config.CurrentValue.AllowedEmails, MemberEmail);
+        var record = _users.Find(MemberEmail);
+        Assert.IsNotNull(record, "the record stays, so the subject binding stays");
+        Assert.AreEqual("google", record.Provider);
+        Assert.AreEqual("member-sub", record.Subject);
+        Assert.AreEqual("https://accounts.google.com", record.Authority);
+    }
+
+    [TestMethod]
+    public async Task ARemovedUserWhoIsAddedAgain_MustSignInAsTheSamePerson()
+    {
+        // An administrator must not be able to remove a member, add the address again and bind
+        // their own identity to it at the next sign-in.
+        Assert.IsNull(await _consoleUsers.RemoveAsync(Admin, MemberEmail));
+        Assert.IsNull(await _consoleUsers.AddAsync(Admin, MemberEmail));
+
+        Assert.AreEqual(AdminSignInResult.SubjectMismatch, _users.RecordSignIn(MemberEmail, "google", "attacker-sub"));
+        Assert.AreEqual(AdminSignInResult.Recognized, _users.RecordSignIn(MemberEmail, "google", "member-sub"));
+    }
+
+    [TestMethod]
+    public async Task ARemovedAdministrator_IsAMemberWhenAddedAgain()
+    {
+        _users.SetRole(MemberEmail, UserRole.InstanceAdmin);
+
+        Assert.IsNull(await _consoleUsers.RemoveAsync(Admin, MemberEmail));
+        Assert.AreEqual(UserRole.Member, _users.GetRole(MemberEmail), "removal demotes the user");
+
+        Assert.IsNull(await _consoleUsers.AddAsync(Admin, MemberEmail));
+        Assert.AreEqual(UserRole.Member, _users.GetRole(MemberEmail));
+    }
+
+    [TestMethod]
+    public async Task TheDemotionOnRemoval_DoesNotDependOnAGuardedUpdate()
+    {
+        // The removal is guarded. The demotion after it must always happen: a kept record with the
+        // old role would make the address an administrator again when it is added back.
+        _users.SetRole(MemberEmail, UserRole.InstanceAdmin);
+        var consoleUsers = new ConsoleUsers(new RefusesGuardedUpdates(_users), _allowList, _config, _revoker,
+            new ConsoleAudit(NullLogger<ConsoleAudit>.Instance), new ConsoleChangeGate(_config, NullLogger<ConsoleChangeGate>.Instance));
+
+        Assert.IsNull(await consoleUsers.RemoveAsync(Admin, MemberEmail));
+
+        Assert.AreEqual(UserRole.Member, _users.GetRole(MemberEmail));
+    }
+
+    [TestMethod]
+    public async Task ARemovedUser_IsNotListed_AndIsNotAListedAdministrator()
+    {
+        _users.SetRole(MemberEmail, UserRole.InstanceAdmin);
+        Assert.IsNull(await _consoleUsers.RemoveAsync(Admin, MemberEmail));
+
+        var rows = await _consoleUsers.ListAsync();
+
+        Assert.IsFalse(rows.Any(r => r.Email == MemberEmail), "the kept record of a removed user is not shown");
+        Assert.IsFalse(_config.CurrentValue.HasListedInstanceAdmin(_users.List().Where(u => u.Email == MemberEmail)),
+            "the kept record does not stop the automatic promotion");
     }
 
     [TestMethod]
@@ -238,6 +295,21 @@ public class ConsoleUsersTests
         public Task<bool> RemoveProviderAsync(string scheme, CancellationToken ct = default) => throw new NotSupportedException();
 
         public Task SetAllowTokenLoginAsync(bool? allow, CancellationToken ct = default) => throw new NotSupportedException();
+    }
+
+    /// <summary>The real store, except that every guarded change is refused.</summary>
+    private sealed class RefusesGuardedUpdates(IAdminUserStore inner) : IAdminUserStore
+    {
+        public IReadOnlyList<AdminUser> List() => inner.List();
+        public bool HasRecordedSignIn(IEnumerable<string> providers) => inner.HasRecordedSignIn(providers);
+        public AdminUser? Find(string? email) => inner.Find(email);
+        public AdminSignInResult RecordSignIn(string email, string provider, string? subject, string? authority = null) =>
+            inner.RecordSignIn(email, provider, subject, authority);
+        public bool Remove(string email) => inner.Remove(email);
+        public void SetRole(string email, UserRole role) => inner.SetRole(email, role);
+        public void SetEnabled(string email, bool enabled) => inner.SetEnabled(email, enabled);
+        public bool TryUpdate(string email, Func<AdminUser, AdminUser> change,
+            Func<IReadOnlyList<AdminUser>, IReadOnlyList<AdminUser>, bool> accept) => false;
     }
 
     private sealed class FakeRevoker : IUserCredentialRevoker
