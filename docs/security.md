@@ -226,8 +226,12 @@ cannot give it, and the server treats it as a member. A session signed in with t
 always the instance administrator. The token has no email address, so accounts and keys that it
 creates have no owner: they are in the [legacy shared scope](#mcp-account-scoping).
 
-Roles give control-plane rights only. No role gives access to another user's mail, tokens,
-sign-in or MCP tools. Every console page and every `/admin/*` endpoint asks one component
+Roles give control-plane rights only. The console offers no role a way to read another user's
+mail, tokens, sign-in or MCP tools. This keeps honest administrators away from other users' data;
+it does not protect members from a dishonest one. An instance administrator configures the
+sign-in providers, the users and the provider records, which decide which server a member's
+password goes to, so an instance administrator must be someone the members trust with their
+accounts. Every console page and every `/admin/*` endpoint asks one component
 (`ConsoleAccess`) about the actor. It reads the role and the enabled state from the user store on
 each call, so a change applies at once.
 

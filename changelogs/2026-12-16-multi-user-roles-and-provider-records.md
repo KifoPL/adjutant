@@ -59,7 +59,9 @@ to provider records:
 
 - **Console roles.** `admin-users.json` now holds a `Role` (`Member` or `InstanceAdmin`) and an
   `Enabled` flag for each user. `OrganizationAdmin` is reserved: the console cannot give it, and the
-  server treats it as a member. Roles give control-plane rights only.
+  server treats it as a member. Roles give control-plane rights only. An instance administrator
+  still controls sign-in and provider records, so members must trust them with their accounts (see
+  [Console roles](../docs/security.md#console-roles)).
 - **Who becomes an instance administrator.** The addresses on the list at the upgrade, the person
   who claims a fresh server, and any session signed in with the admin token. While the server has
   no instance administrator at all (no enabled one on the allow-list, whether or not they can sign
