@@ -684,8 +684,8 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
 
     /// <summary>
     /// The account's Drafts folder: the configured <c>draftsFolder</c>, else the server's
-    /// SPECIAL-USE \Drafts folder. Never a guess by name: a draft saved to the wrong folder is
-    /// one the person never sees.
+    /// SPECIAL-USE \Drafts folder, else the only top-level folder named "Drafts". Anything less
+    /// clear is an error: a draft saved to the wrong folder is one the person never sees.
     /// </summary>
     private static async Task<IMailFolder> ResolveDraftsFolderAsync(
         ImapClient client, ImapAccountConfig cfg, CancellationToken ct)
@@ -704,9 +704,29 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
         }
 
         return GetSpecialFolder(client, SpecialFolder.Drafts)
+            ?? await FindTopLevelFolderAsync(client, "Drafts", ct)
             ?? throw new ProviderOperationException(
-                $"IMAP account '{cfg.AccountId}' has no known Drafts folder: the server advertises no SPECIAL-USE \\Drafts folder. " +
+                $"IMAP account '{cfg.AccountId}' has no known Drafts folder: the server advertises no SPECIAL-USE \\Drafts folder " +
+                "and doesn't have exactly one top-level folder named 'Drafts'. " +
                 "Set 'draftsFolder' in the account's providerConfig to the name of its Drafts folder.");
+    }
+
+    /// <summary>
+    /// The one folder with this name, in any letter case, at the top of the mailbox (under INBOX
+    /// on servers that keep all folders there). Null when there is none or more than one.
+    /// </summary>
+    private static async Task<IMailFolder?> FindTopLevelFolderAsync(
+        ImapClient client, string name, CancellationToken ct)
+    {
+        if (client.PersonalNamespaces.Count == 0)
+            return null;
+
+        var root = client.GetFolder(client.PersonalNamespaces[0]);
+        var matches = (await root.GetSubfoldersAsync(false, ct))
+            .Where(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)
+                && (f.Attributes & (FolderAttributes.NoSelect | FolderAttributes.NonExistent)) == 0)
+            .ToList();
+        return matches.Count == 1 ? matches[0] : null;
     }
 
     /// <summary>Appends a draft to the open Drafts folder and returns its email id.</summary>
@@ -955,7 +975,8 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
 
     /// <summary>
     /// Maps a destination alias to the folder name configured for the account, or
-    /// <c>null</c> when the account has no setting for it (archive, drafts).
+    /// <c>null</c> when the account has no setting for it (archive) or the setting has its own
+    /// lookup (drafts, see <see cref="ResolveDraftsFolderAsync"/>).
     /// </summary>
     internal static string? ResolveConfiguredFolder(WellKnownMailFolder folder, ImapAccountConfig cfg) =>
         folder switch
@@ -978,6 +999,10 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
         if (!MailFolderAliases.TryParse(destination, out var wellKnown))
             return await client.GetFolderAsync(destination, ct);
 
+        // The same folder that the draft tools write to.
+        if (wellKnown == WellKnownMailFolder.Drafts)
+            return await ResolveDraftsFolderAsync(client, cfg, ct);
+
         var configured = ResolveConfiguredFolder(wellKnown, cfg);
         if (configured is not null)
         {
@@ -999,13 +1024,9 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
             }
         }
 
-        var special = wellKnown switch
-        {
-            WellKnownMailFolder.Archive =>
-                GetSpecialFolder(client, SpecialFolder.Archive) ?? GetSpecialFolder(client, SpecialFolder.All),
-            WellKnownMailFolder.Drafts => GetSpecialFolder(client, SpecialFolder.Drafts),
-            _ => null
-        };
+        var special = wellKnown == WellKnownMailFolder.Archive
+            ? GetSpecialFolder(client, SpecialFolder.Archive) ?? GetSpecialFolder(client, SpecialFolder.All)
+            : null;
         if (special is not null)
             return special;
 

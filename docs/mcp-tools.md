@@ -465,7 +465,7 @@ the server setting `Adjutant:Drafts:MarkerName` (default `Adjutant`; environment
 `send_draft` removes it before sending where the provider would keep it on the sent copy.
 
 Limits: Exchange (EWS) drafts don't take attachments. IMAP accounts need a SPECIAL-USE `\Drafts`
-folder or the `draftsFolder` setting in `providerConfig`.
+folder, one top-level folder named `Drafts`, or the `draftsFolder` setting in `providerConfig`.
 
 ### Attachment uploads (HTTP mode)
 

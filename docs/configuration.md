@@ -382,11 +382,13 @@ account's effective permissions.
 | `sentFolder`   | `[Gmail]/Sent Mail`  |
 | `trashFolder`  | `[Gmail]/Trash`      |
 | `junkFolder`   | `[Gmail]/Spam`       |
-| `draftsFolder` | none: the server's SPECIAL-USE `\Drafts` folder |
+| `draftsFolder` | none: found automatically, see below |
 
-`draftsFolder` names the folder the draft tools write to. Without it, the server must advertise a
-SPECIAL-USE `\Drafts` folder; if it doesn't, the draft tools fail with an error naming this setting
-rather than guessing a folder.
+`draftsFolder` names the folder that the draft tools write to and that the `drafts` alias reads.
+Without it, that is the server's SPECIAL-USE `\Drafts` folder, else the only top-level folder named
+`Drafts` (in any letter case; under `INBOX` on servers that keep all folders there). If neither
+exists, the draft tools fail with an error naming this setting. Set it when the folder has another
+name, such as a translated one.
 
 **Password storage**: `password` is encrypted at rest via ASP.NET DataProtection — values written by the admin UI or CLI are stored with an `ENC:` prefix and the keystore lives under the data directory (see `docs/security.md`). Plaintext values without the prefix are still readable, so manually-edited entries continue to work.
 
