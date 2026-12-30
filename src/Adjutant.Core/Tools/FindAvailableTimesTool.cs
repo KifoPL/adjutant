@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Text.Json;
 using Adjutant.Core.Models;
 using Adjutant.Core.Providers;
 using Adjutant.Core.Services;
@@ -118,7 +117,7 @@ public sealed class FindAvailableTimesTool(
         }
 
         logger.LogInformation("Found {SlotCount} available slots for {AccountId} and {AttendeeCount} attendee(s)", slots.Count, account.Id, attendeeEmails.Count);
-        return JsonSerializer.Serialize(new
+        return ToolJson.Serialize(new
         {
             accountId = account.Id,
             timezone = timeZone,
@@ -129,7 +128,7 @@ public sealed class FindAvailableTimesTool(
             attendees = attendeeEmails,
             slotsFound = slots.Count,
             slots
-        }, new JsonSerializerOptions { WriteIndented = true });
+        });
     }
 
     private static List<(DateTimeOffset Start, DateTimeOffset End)> MergeIntervals(IEnumerable<(DateTimeOffset Start, DateTimeOffset End)> source)

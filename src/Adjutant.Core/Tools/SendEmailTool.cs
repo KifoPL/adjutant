@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Text.Json;
 using Adjutant.Core.Models;
 using Adjutant.Core.Services;
 using Microsoft.Extensions.DependencyInjection;
@@ -132,10 +131,7 @@ public sealed class SendEmailTool(
 
             logger.LogInformation("Sent email from account {AccountId} to {RecipientCount} recipient(s)", account.Id, to.Count);
 
-            return JsonSerializer.Serialize(result, new JsonSerializerOptions
-            {
-                WriteIndented = true
-            });
+            return ToolJson.Serialize(result);
         }
         catch (Exception ex) when (ex is not McpException)
         {

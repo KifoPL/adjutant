@@ -200,6 +200,21 @@ internal static class ToolGuard
         candidates.OrderByDescending(a => a.Priority).FirstOrDefault();
 
     /// <summary>
+    /// The account a tool writes to: the named one, or else the default among the enabled accounts
+    /// that permit <paramref name="permission"/>. An account that doesn't permit it is never the
+    /// default, whatever its priority.
+    /// </summary>
+    public static async Task<AccountInfo> ResolveAccountAsync(
+        IAccountRegistry registry, string? accountId, AccountPermission permission, ILogger logger, string toolName)
+    {
+        if (!string.IsNullOrEmpty(accountId))
+            return await RequireAccountAsync(registry, accountId, permission);
+
+        return PickDefaultAccount(FilterByPermission(registry.GetEnabledAccounts(), permission, logger, toolName))
+            ?? throw new McpException($"No enabled account permits {toolName.Replace('_', ' ')}");
+    }
+
+    /// <summary>
     /// Throws when an explicitly named account has no pinned emails (see
     /// <see cref="AccountCapabilities.HasEmailPins"/>).
     /// </summary>

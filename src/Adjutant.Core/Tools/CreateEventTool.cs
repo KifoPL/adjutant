@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Text.Json;
 using Adjutant.Core.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -43,25 +42,7 @@ public sealed class CreateEventTool(
         if (isAllDay)
             (start, end) = AllDayRange.Normalize(start, end);
 
-        // Determine which account to use
-        Models.AccountInfo account;
-        if (!string.IsNullOrEmpty(accountId))
-        {
-            account = await ToolGuard.RequireAccountAsync(
-                accountRegistry, accountId, Models.AccountPermission.CalendarWrite);
-        }
-        else
-        {
-            // Only accounts that permit the write are candidates, so a scoped-out account
-            // with a higher priority doesn't hijack the operation.
-            var accounts = accountRegistry.GetEnabledAccounts();
-            var candidates = ToolGuard.FilterByPermission(
-                accounts, Models.AccountPermission.CalendarWrite, logger, "create_event");
-            var first = ToolGuard.PickDefaultAccount(candidates);
-            if (first == null)
-                throw new McpException("No enabled account permits create event");
-            account = first;
-        }
+        var account = await ToolGuard.ResolveAccountAsync(accountRegistry, accountId, Models.AccountPermission.CalendarWrite, logger, "create_event");
 
         try
         {
@@ -82,10 +63,7 @@ public sealed class CreateEventTool(
 
             logger.LogInformation("Created event in account {AccountId}", account.Id);
 
-            return JsonSerializer.Serialize(result, new JsonSerializerOptions
-            {
-                WriteIndented = true
-            });
+            return ToolJson.Serialize(result);
         }
         catch (Exception ex) when (ex is not McpException)
         {

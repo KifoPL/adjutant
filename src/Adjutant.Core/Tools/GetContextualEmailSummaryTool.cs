@@ -57,34 +57,16 @@ public sealed partial class GetContextualEmailSummaryTool(
             "Getting contextual email summary: topicsLength={TopicsLength}, countPerAccount={Count}, unreadOnly={UnreadOnly}",
             topics?.Length ?? 0, countPerAccount, unreadOnly);
 
-        var noAccountsWarnings = new List<object>();
-        var accounts = ToolGuard.GetFanOutAccounts(accountRegistry, noAccountsWarnings);
-        if (accounts.Count == 0)
-        {
-            // Same payload as "no emails found" below, so the caller sees an empty summary plus
-            // a warning saying how to add an account, rather than an error.
-            return JsonSerializer.Serialize(new
-            {
-                message = "No emails found matching criteria",
-                searchKeywords = ParseTopics(topics),
-                accountsSearched = 0,
-                warnings = noAccountsWarnings
-            }, JsonOptions);
-        }
-
-        accounts = ToolGuard.FilterByPermission(
-            accounts, AccountPermission.EmailRead, logger, "get_contextual_email_summary");
-        if (accounts.Count == 0)
-            throw ToolGuard.NoPermittedAccounts(AccountPermission.EmailRead);
+        var warnings = new List<object>();
+        var accounts = await AccountQuery.SelectAccountsAsync(
+            accountRegistry, accountId: null, AccountPermission.EmailRead, warnings, logger, "get_contextual_email_summary");
 
         try
         {
-
             // Parse topic keywords
             var searchKeywords = ParseTopics(topics);
             
             // Fetch emails from all accounts in parallel
-            var warnings = new List<AccountReadWarning>();
             var allEmails = await FetchEmailsFromAllAccountsAsync(accounts, countPerAccount, unreadOnly, searchKeywords, warnings, cancellationToken);
 
             if (allEmails.Count == 0)
@@ -136,55 +118,33 @@ public sealed partial class GetContextualEmailSummaryTool(
         int countPerAccount,
         bool unreadOnly,
         List<string> searchKeywords,
-        List<AccountReadWarning> warnings,
+        List<object> warnings,
         CancellationToken cancellationToken)
     {
-        var tasks = accounts.Select(async account =>
+        return await AccountQuery.RunAsync(
+            accounts, providerFactory, warnings, logger, "get_contextual_email_summary", "emails", async (provider, account) =>
         {
-            try
+            // If we have search keywords, use search; otherwise get recent emails
+            if (searchKeywords.Count == 0)
             {
-                var provider = providerFactory.GetProvider(account.Provider);
-                
-                // If we have search keywords, use search; otherwise get recent emails
-                if (searchKeywords.Count > 0)
-                {
-                    // One search per keyword: not every provider understands "a OR b".
-                    var found = new Dictionary<string, EmailMessage>();
-                    foreach (var keyword in searchKeywords)
-                    {
-                        foreach (var email in await provider.SearchEmailsAsync(
-                            account.Id, keyword, countPerAccount, null, null, cancellationToken: cancellationToken))
-                        {
-                            // Provider searches have no unread filter.
-                            if (!unreadOnly || !email.IsRead)
-                                found.TryAdd(email.Id, email);
-                        }
-                    }
-                    return found.Values;
-                }
-                else
-                {
-                    return await provider.GetEmailsAsync(
-                        account.Id, countPerAccount, unreadOnly, cancellationToken: cancellationToken);
-                }
+                return await provider.GetEmailsAsync(
+                    account.Id, countPerAccount, unreadOnly, cancellationToken: cancellationToken);
             }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Error fetching emails from account {AccountId}", account.Id);
-                lock (warnings)
-                {
-                    warnings.Add(new AccountReadWarning
-                    {
-                        AccountId = account.Id,
-                        Error = ToolGuard.DescribeAccountFailure(ex, "emails")
-                    });
-                }
-                return Enumerable.Empty<EmailMessage>();
-            }
-        });
 
-        var results = await Task.WhenAll(tasks);
-        return results.SelectMany(e => e).ToList();
+            // One search per keyword: not every provider understands "a OR b".
+            var found = new Dictionary<string, EmailMessage>();
+            foreach (var keyword in searchKeywords)
+            {
+                foreach (var email in await provider.SearchEmailsAsync(
+                    account.Id, keyword, countPerAccount, null, null, cancellationToken: cancellationToken))
+                {
+                    // Provider searches have no unread filter.
+                    if (!unreadOnly || !email.IsRead)
+                        found.TryAdd(email.Id, email);
+                }
+            }
+            return found.Values;
+        });
     }
 
     private ContextualEmailSummary BuildContextualSummary(
