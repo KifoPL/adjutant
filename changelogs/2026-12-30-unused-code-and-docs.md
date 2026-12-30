@@ -26,6 +26,11 @@
 - **`Scalar.AspNetCore` is pinned** to 3.6.0. It had the version `*`.
 - **Documentation:** the Google token location, the tool list in the README, account selection, logging,
   the test project and broken links are corrected.
+- **Deleted documents:** `docs/routing.md` and `docs/local-models.md` described account routing by a
+  language model, which doesn't exist. `docs/DESIGN.md`, `docs/implementation-plan.md`,
+  `docs/IMPLEMENTATION-STATUS.md`, `docs/IMPLEMENTATION-SUMMARY.md`, `docs/research/`,
+  `UNSUBSCRIBE_README.md`, `changelogs/UNSUBSCRIBE_*.md` and `changelogs/IMPLEMENTATION-SUMMARY.md` were
+  plans and summaries of finished work.
 
 ## Upgrade notes
 

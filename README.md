@@ -270,8 +270,6 @@ See [docs/configuration.md](docs/configuration.md) for the full configuration re
 | Configuration | [docs/configuration.md](docs/configuration.md) |
 | Security | [docs/security.md](docs/security.md) |
 | Telemetry | [docs/telemetry.md](docs/telemetry.md) |
-| Smart Routing | [docs/routing.md](docs/routing.md) |
-| Design | [docs/DESIGN.md](docs/DESIGN.md) |
 
 ## Contributing
 

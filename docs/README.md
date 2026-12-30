@@ -21,7 +21,6 @@ This documentation is organized into focused topics:
 ### Core Architecture & Design
 - **[Architecture](architecture.md)** - High-level system design, components, and data flow
 - **[MCP Tools](mcp-tools.md)** - MCP tool definitions, workflows, and multi-account aggregation
-- **[Routing](routing.md)** - Smart router design, LLM backends, and account selection logic
 
 ### Authentication & Security
 - **[Authentication](authentication.md)** - Complete auth flows, token management, and per-account isolation
@@ -34,15 +33,13 @@ This documentation is organized into focused topics:
 - **[Deployment](DEPLOYMENT.md)** - Self-contained publishing, install layout, upgrades, and rollbacks
 - **[Configuration](configuration.md)** - All configuration examples (accounts, provider records, sign-in, logging)
 - **[Onboarding](onboarding.md)** - CLI tool usage and account setup workflow
-- **[Local Models](local-models.md)** - Recommended models for local routing with Ollama
 
 ### Provider Setup
 - **[On-premises Exchange (EWS)](EWS-ONPREM-SETUP.md)** - Exchange 2019 on-premises over EWS/Basic
 - **[Microsoft 365](M365-SETUP.md)**, **[Google Workspace](GOOGLE-SETUP.md)**, **[IMAP](IMAP-SETUP.md)**
 
-### Observability & Implementation
+### Observability
 - **[Telemetry](telemetry.md)** - Where the server logs go
-- **[Implementation Plan](implementation-plan.md)** - Development phases, next steps, and success metrics
 
 ## Quick Links
 
