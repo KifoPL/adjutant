@@ -204,12 +204,14 @@ Microsoft Graph has no pin property. Adjutant reads and writes the MAPI properti
 uses (`0x0F01` and `0x0F02`, set to 4500-09-01), which Microsoft doesn't document.
 
 #### `get_contextual_email_summary`
-Get a contextual, topic-grouped summary of emails across all accounts with persona detection and account mismatch analysis. This is a higher-level tool that provides intelligent clustering and cross-account insights.
+Get a summary of recent emails across all accounts, grouped by topic, with an overview of each account and a list of emails that seem to belong to another account.
+
+An email goes to the first topic that has one of its words. The built-in topics are fixed keyword lists (meetings, project updates, action required, financial, HR, support, newsletters, social); keywords from `topics` that no built-in topic covers get their own `Custom: <keyword>` topic. Matching is by whole word, including common English endings such as "invoices" for "invoice", and doesn't interpret the text. An assistant that needs a finer grouping can group the results of `get_emails` itself.
 
 **Parameters**:
-- `topics` (optional): Topic keywords to focus on (comma-separated). If omitted, analyzes all recent emails.
-- `countPerAccount` (default: 50): Number of emails to analyze per account
-- `unreadOnly` (default: false): Only analyze unread emails
+- `topics` (optional): Topic keywords to focus on (comma-separated). Each keyword is searched for separately, in the default scope of `search_emails`, and the results are merged. If omitted, analyzes the most recent emails.
+- `countPerAccount` (default: 50): Number of emails to analyze per account, and per keyword when `topics` is given
+- `unreadOnly` (default: false): Only analyze unread emails. With `topics`, read emails are dropped after the search, so there can be fewer than `countPerAccount`.
 - `includeBodyPreview` (default: false): Include short body preview in results
 - `maxSamplesPerCluster` (default: 5): Maximum sample emails per topic cluster
 
