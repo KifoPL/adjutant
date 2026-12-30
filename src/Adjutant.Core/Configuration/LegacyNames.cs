@@ -103,7 +103,9 @@ public static class LegacyNames
             migrated[key == legacyKey ? AdjutantConfiguration.SectionName : key] = value;
         }
 
-        File.WriteAllText(path, migrated.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        // Runs once at startup, before anything else uses the file.
+        ConfigFile.WriteAsync(path, migrated.ToJsonString(new JsonSerializerOptions { WriteIndented = true }))
+            .GetAwaiter().GetResult();
         return true;
     }
 

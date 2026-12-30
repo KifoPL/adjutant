@@ -351,7 +351,7 @@ public class AddDavAccountCommand : AsyncCommand<AddDavAccountCommand.Settings>
         adjutantSection["Accounts"] = accounts;
         configDict["Adjutant"] = adjutantSection;
 
-        await File.WriteAllTextAsync(configPath, JsonSerializer.Serialize(configDict, new JsonSerializerOptions
+        await ConfigFile.WriteAsync(configPath, JsonSerializer.Serialize(configDict, new JsonSerializerOptions
         {
             WriteIndented = true
         }));
