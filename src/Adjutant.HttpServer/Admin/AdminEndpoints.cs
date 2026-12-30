@@ -596,7 +596,7 @@ public static class AdminEndpoints
     /// 2. X-Forwarded-Proto/Host headers (standard reverse proxy)
     /// 3. Request scheme/host (direct access)
     /// </summary>
-    private static string BuildRedirectUri(HttpRequest request, string path, AdjutantConfiguration config)
+    internal static string BuildRedirectUri(HttpRequest request, string path, AdjutantConfiguration config)
     {
         if (!string.IsNullOrEmpty(config.ExternalBaseUrl))
         {
@@ -604,7 +604,7 @@ public static class AdminEndpoints
         }
 
         var scheme = request.Headers["X-Forwarded-Proto"].FirstOrDefault() ?? request.Scheme;
-        var host = request.Headers["X-Forwarded-Host"].FirstOrDefault() ?? request.Host.Host;
+        var host = request.Headers["X-Forwarded-Host"].FirstOrDefault() ?? request.Host.Value;
 
         return $"{scheme}://{host}{path}";
     }
