@@ -144,6 +144,38 @@ public class GraphMailDraftsRequestTests
         CollectionAssert.AreEqual(new[] { "subject" }, names);
     }
 
+    private static DraftContent WithAFileOverTheGraphLimit() => new()
+    {
+        Body = "x",
+        Attachments =
+        [
+            new OutboundEmailAttachment { Name = "big.bin", Base64Content = Convert.ToBase64String(new byte[3 * 1024 * 1024 + 1]) }
+        ]
+    };
+
+    [TestMethod]
+    public async Task Update_WithATooLargeAttachment_LeavesTheDraftUntouched()
+    {
+        var (graph, handler) = Client();
+
+        await Assert.ThrowsExactlyAsync<ArgumentException>(
+            () => GraphMailDrafts.UpdateAsync(graph, "m1", WithAFileOverTheGraphLimit(), CancellationToken.None));
+
+        Assert.IsFalse(handler.Requests.Any(r => r.Method != HttpMethod.Get), "nothing may be written before the check");
+    }
+
+    [TestMethod]
+    public async Task CreateResponse_WithATooLargeAttachment_LeavesNoDraftBehind()
+    {
+        var (graph, handler) = Client();
+
+        await Assert.ThrowsExactlyAsync<ArgumentException>(
+            () => GraphMailDrafts.CreateResponseAsync(graph, "orig-1", DraftResponseKind.Reply, WithAFileOverTheGraphLimit(),
+                includeOriginalAttachments: true, CancellationToken.None));
+
+        Assert.AreEqual(0, handler.Requests.Count);
+    }
+
     [TestMethod]
     public async Task Send_StripsTheMarker_WithoutNullProperties()
     {
