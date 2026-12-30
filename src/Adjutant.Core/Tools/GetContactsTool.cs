@@ -21,7 +21,8 @@ public sealed class GetContactsTool(
     [McpServerTool, Description("Get contacts for specific account or all accounts")]
     public async Task<string> GetContacts(
         [Description("Specific account ID, or omit for all accounts")] string? accountId = null,
-        [Description("Number of contacts to retrieve")] int count = 50)
+        [Description("Number of contacts to retrieve")] int count = 50,
+        CancellationToken cancellationToken = default)
     {
         logger.LogInformation("Getting contacts: accountId={AccountId}, count={Count}", accountId, count);
 
@@ -57,7 +58,7 @@ public sealed class GetContactsTool(
                 try
                 {
                     var provider = providerFactory.GetProvider(account!.Provider);
-                    var contacts = await provider.GetContactsAsync(account.Id, count, CancellationToken.None);
+                    var contacts = await provider.GetContactsAsync(account.Id, count, cancellationToken);
                     return contacts;
                 }
                 catch (Exception ex)

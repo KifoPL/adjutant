@@ -30,7 +30,8 @@ public sealed class SendEmailTool(
         [Description("Optional file attachments as a JSON array. Each item must set EITHER \"attachmentId\" (preferred for anything non-trivial: upload the file via POST /attachments first to get the ID) OR \"base64Content\" (the raw bytes encoded as base64; use only for very small files). \"name\" is required when using base64Content and optional when using attachmentId. \"contentType\" is optional. Total decoded payload per message must stay under 25 MB; Microsoft 365 and Outlook.com cap each individual attachment at 3 MB. Examples: [{\"attachmentId\":\"AbCd...\"}] or [{\"name\":\"x.pdf\",\"base64Content\":\"...\"}].")] List<OutboundEmailAttachment>? attachments = null,
         [Description("Plain-text body for multipart/alternative messages. Required when bodyFormat is 'multipart'.")] string? textBody = null,
         [Description("HTML body for multipart/alternative messages. Required when bodyFormat is 'multipart'. Must contain actual HTML markup.")] string? htmlBody = null,
-        [Description("BCC recipient email addresses. Not visible to the other recipients.")] List<string>? bcc = null)
+        [Description("BCC recipient email addresses. Not visible to the other recipients.")] List<string>? bcc = null,
+        CancellationToken cancellationToken = default)
     {
         // Strip CDATA wrappers if present (LLMs sometimes wrap content in XML CDATA)
         body = StripCdataWrapper(body);
@@ -118,6 +119,8 @@ public sealed class SendEmailTool(
         {
             // Send email
             var provider = providerFactory.GetProvider(account.Provider);
+            // A send is not stopped halfway: the caller could not tell whether the email went out.
+            cancellationToken.ThrowIfCancellationRequested();
             var messageId = await provider.SendEmailAsync(
                 account.Id, toJoined, subject, body, bodyFormat, cc, resolvedAttachments,
                 textBody, htmlBody, bcc, CancellationToken.None);

@@ -22,7 +22,8 @@ public sealed class MoveEmailTool(
     public async Task<string> MoveEmail(
         [Description("Account ID that owns the email. Obtain from the accountId field returned by get_emails or search_emails.")] string accountId,
         [Description("Email message ID to move. Obtain from the id field returned by get_emails or search_emails.")] string emailId,
-        [Description("Destination: 'archive', 'inbox', 'trash', 'spam', 'drafts' (Microsoft, IMAP), 'sentitems' (Microsoft, IMAP), or a custom folder ID (Microsoft), label ID (Google) or folder name (IMAP). Aliases: 'deleteditems'='trash', 'junkemail'='spam'.")] string destination)
+        [Description("Destination: 'archive', 'inbox', 'trash', 'spam', 'drafts' (Microsoft, IMAP), 'sentitems' (Microsoft, IMAP), or a custom folder ID (Microsoft), label ID (Google) or folder name (IMAP). Aliases: 'deleteditems'='trash', 'junkemail'='spam'.")] string destination,
+        CancellationToken cancellationToken = default)
     {
         logger.LogInformation("Moving email: accountId={AccountId}, emailId={EmailId}, destination={Destination}",
             accountId, emailId, destination);
@@ -36,7 +37,7 @@ public sealed class MoveEmailTool(
         try
         {
             var provider = providerFactory.GetProvider(account.Provider);
-            var newEmailId = await provider.MoveEmailAsync(accountId, emailId, destination, CancellationToken.None);
+            var newEmailId = await provider.MoveEmailAsync(accountId, emailId, destination, cancellationToken);
 
             var response = new
             {

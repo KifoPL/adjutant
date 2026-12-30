@@ -29,7 +29,8 @@ public sealed class UpdateContactTool(
         [Description("Updated phone number (or comma-separated list)")] string? phone = null,
         [Description("Updated job title")] string? jobTitle = null,
         [Description("Updated company name")] string? companyName = null,
-        [Description("Updated notes")] string? notes = null)
+        [Description("Updated notes")] string? notes = null,
+        CancellationToken cancellationToken = default)
     {
         logger.LogInformation("Updating contact: accountId={AccountId}, contactId={ContactId}",
             accountId, contactId);
@@ -50,7 +51,7 @@ public sealed class UpdateContactTool(
             await provider.UpdateContactAsync(
                 accountId, contactId, displayName, givenName, surname,
                 emailAddresses, phoneNumbers, jobTitle, companyName, notes,
-                null, CancellationToken.None);
+                null, cancellationToken);
 
             var result = new
             {

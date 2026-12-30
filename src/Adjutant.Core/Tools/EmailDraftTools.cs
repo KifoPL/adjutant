@@ -42,7 +42,8 @@ public sealed class EmailDraftTools(
         [Description("BCC recipient email addresses")] List<string>? bcc = null,
         [Description(AttachmentsDescription)] List<OutboundEmailAttachment>? attachments = null,
         [Description("Plain-text body for multipart/alternative messages. Required when bodyFormat is 'multipart'.")] string? textBody = null,
-        [Description("HTML body for multipart/alternative messages. Required when bodyFormat is 'multipart'.")] string? htmlBody = null)
+        [Description("HTML body for multipart/alternative messages. Required when bodyFormat is 'multipart'.")] string? htmlBody = null,
+        CancellationToken cancellationToken = default)
     {
         ToolGuard.RequireNonEmpty(accountId, nameof(accountId));
         body = ToolGuard.StripCdataWrapper(body) ?? string.Empty;
@@ -80,7 +81,7 @@ public sealed class EmailDraftTools(
             Marker = MarkerName
         };
 
-        return await RunDraftWriteAsync(account, "create draft",
+        return await RunDraftWriteAsync(account, "create draft", cancellationToken,
             provider => provider.CreateDraftAsync(account.Id, draft, CancellationToken.None));
     }
 
@@ -95,7 +96,8 @@ public sealed class EmailDraftTools(
         [Description("CC recipients to add.")] List<string>? cc = null,
         [Description("BCC recipients.")] List<string>? bcc = null,
         [Description(AttachmentsDescription)] List<OutboundEmailAttachment>? attachments = null,
-        [Description("For a forward, keep the original's attachments (default true). Replies never include them.")] bool includeOriginalAttachments = true)
+        [Description("For a forward, keep the original's attachments (default true). Replies never include them.")] bool includeOriginalAttachments = true,
+        CancellationToken cancellationToken = default)
     {
         ToolGuard.RequireNonEmpty(accountId, nameof(accountId));
         ToolGuard.RequireNonEmpty(emailId, nameof(emailId));
@@ -128,7 +130,7 @@ public sealed class EmailDraftTools(
             Marker = MarkerName
         };
 
-        return await RunDraftWriteAsync(account, "create response draft",
+        return await RunDraftWriteAsync(account, "create response draft", cancellationToken,
             provider => provider.CreateResponseDraftAsync(
                 account.Id, emailId, responseKind, draft, includeOriginalAttachments, CancellationToken.None));
     }
@@ -143,7 +145,8 @@ public sealed class EmailDraftTools(
         [Description("New subject.")] string? subject = null,
         [Description("New body, replacing the whole current body (including any quoted original).")] string? body = null,
         [Description("Format of the new body: 'html' (default when body is given) or 'text'.")] string? bodyFormat = null,
-        [Description("New attachments, replacing the current ones. An empty list removes them. " + AttachmentsDescription)] List<OutboundEmailAttachment>? attachments = null)
+        [Description("New attachments, replacing the current ones. An empty list removes them. " + AttachmentsDescription)] List<OutboundEmailAttachment>? attachments = null,
+        CancellationToken cancellationToken = default)
     {
         ToolGuard.RequireNonEmpty(accountId, nameof(accountId));
         ToolGuard.RequireNonEmpty(draftId, nameof(draftId));
@@ -179,14 +182,15 @@ public sealed class EmailDraftTools(
             Marker = MarkerName
         };
 
-        return await RunDraftWriteAsync(account, "update draft",
+        return await RunDraftWriteAsync(account, "update draft", cancellationToken,
             provider => provider.UpdateDraftAsync(account.Id, draftId, changes, CancellationToken.None));
     }
 
     [McpServerTool(Name = "delete_draft"), Description("Discard a draft. Works on any draft in the account, including ones the user wrote; refuses an id that is not a draft (use delete_email for other mail). Requires the emailDraft permission and an explicit accountId.")]
     public async Task<string> DeleteDraft(
         [Description("Account the draft is in. Required.")] string accountId,
-        [Description("The draft's draftId.")] string draftId)
+        [Description("The draft's draftId.")] string draftId,
+        CancellationToken cancellationToken = default)
     {
         ToolGuard.RequireNonEmpty(accountId, nameof(accountId));
         ToolGuard.RequireNonEmpty(draftId, nameof(draftId));
@@ -196,7 +200,7 @@ public sealed class EmailDraftTools(
         try
         {
             var provider = providerFactory.GetProvider(account.Provider);
-            await provider.DeleteDraftAsync(account.Id, draftId, CancellationToken.None);
+            await provider.DeleteDraftAsync(account.Id, draftId, cancellationToken);
             logger.LogInformation("Deleted draft in account {AccountId}", account.Id);
             return JsonSerializer.Serialize(new { success = true, accountId = account.Id, draftId }, JsonOptions);
         }
@@ -209,7 +213,8 @@ public sealed class EmailDraftTools(
     [McpServerTool(Name = "send_draft"), Description("Send a draft exactly as it is stored now, including any edits the user made by hand. Requires the emailSend permission, like send_email, and an explicit accountId. Refuses an id that is not a draft and a draft with no recipients. Returns messageId and accountUsed, like send_email.")]
     public async Task<string> SendDraft(
         [Description("Account the draft is in. Required.")] string accountId,
-        [Description("The draft's draftId.")] string draftId)
+        [Description("The draft's draftId.")] string draftId,
+        CancellationToken cancellationToken = default)
     {
         ToolGuard.RequireNonEmpty(accountId, nameof(accountId));
         ToolGuard.RequireNonEmpty(draftId, nameof(draftId));
@@ -219,6 +224,8 @@ public sealed class EmailDraftTools(
         try
         {
             var provider = providerFactory.GetProvider(account.Provider);
+            // A send is not stopped halfway: the caller could not tell whether the email went out.
+            cancellationToken.ThrowIfCancellationRequested();
             var messageId = await provider.SendDraftAsync(account.Id, draftId, MarkerName, CancellationToken.None);
             logger.LogInformation("Sent draft from account {AccountId}", account.Id);
             return JsonSerializer.Serialize(new { success = true, messageId, accountUsed = account.Id }, JsonOptions);
@@ -238,11 +245,17 @@ public sealed class EmailDraftTools(
         }
     }
 
+    /// <summary>
+    /// Runs a draft write to its end once it has started. It takes several requests on some
+    /// providers, and stopping between them would leave a half-written draft.
+    /// </summary>
     private async Task<string> RunDraftWriteAsync(
-        AccountInfo account, string action, Func<IProviderService, Task<DraftWriteResult>> write)
+        AccountInfo account, string action, CancellationToken cancellationToken,
+        Func<IProviderService, Task<DraftWriteResult>> write)
     {
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var provider = providerFactory.GetProvider(account.Provider);
             var result = await write(provider);
             logger.LogInformation("Draft written in account {AccountId} ({Action})", account.Id, action);

@@ -18,13 +18,14 @@ public sealed class BulkMoveEmailsTool(
     IProviderServiceFactory providerFactory,
     ILogger<BulkMoveEmailsTool> logger)
 {
-    private static readonly SemaphoreSlim Throttle = new(10);
+    private const int MaxParallel = 10;
     private const int MaxBatchSize = 50;
 
     [McpServerTool, Description("Move multiple emails to a folder or apply labels in a single batch operation. More efficient than calling move_email repeatedly.")]
     public async Task<string> BulkMoveEmails(
         [Description("Array of emails to move, each with 'accountId' and 'emailId'. Maximum 50 items. Obtain values from get_emails or search_emails.")] BulkEmailItem[] items,
-        [Description("Destination for all emails: 'archive', 'inbox', 'trash', 'spam', 'drafts' (Microsoft, IMAP), 'sentitems' (Microsoft, IMAP), or a custom folder ID (Microsoft), label ID (Google) or folder name (IMAP). Aliases: 'deleteditems'='trash', 'junkemail'='spam'.")] string destination)
+        [Description("Destination for all emails: 'archive', 'inbox', 'trash', 'spam', 'drafts' (Microsoft, IMAP), 'sentitems' (Microsoft, IMAP), or a custom folder ID (Microsoft), label ID (Google) or folder name (IMAP). Aliases: 'deleteditems'='trash', 'junkemail'='spam'.")] string destination,
+        CancellationToken cancellationToken = default)
     {
         logger.LogInformation("Bulk moving emails to {Destination}", destination);
 
@@ -48,9 +49,11 @@ public sealed class BulkMoveEmailsTool(
             // Resolve accounts once per unique accountId
             var accounts = await ToolGuard.ResolveBulkAccountsAsync(accountRegistry, items);
 
+            // Per call, so one slow mail server does not hold up other batches
+            using var throttle = new SemaphoreSlim(MaxParallel);
             var results = await Task.WhenAll(items.Select(async item =>
             {
-                await Throttle.WaitAsync();
+                await throttle.WaitAsync(cancellationToken);
                 try
                 {
                     var (account, error) = accounts[item.AccountId];
@@ -58,7 +61,7 @@ public sealed class BulkMoveEmailsTool(
                         return new BulkResultItem(item.EmailId, item.AccountId, false, error);
 
                     var provider = providerFactory.GetProvider(account.Provider);
-                    var newEmailId = await provider.MoveEmailAsync(item.AccountId, item.EmailId, destination, CancellationToken.None);
+                    var newEmailId = await provider.MoveEmailAsync(item.AccountId, item.EmailId, destination, cancellationToken);
                     return new BulkResultItem(item.EmailId, item.AccountId, true, null, newEmailId);
                 }
                 catch (Exception ex)
@@ -68,7 +71,7 @@ public sealed class BulkMoveEmailsTool(
                 }
                 finally
                 {
-                    Throttle.Release();
+                    throttle.Release();
                 }
             }));
 

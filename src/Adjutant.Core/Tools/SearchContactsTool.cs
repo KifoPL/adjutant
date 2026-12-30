@@ -22,7 +22,8 @@ public sealed class SearchContactsTool(
     public async Task<string> SearchContacts(
         [Description("Search query string")] string query,
         [Description("Specific account ID, or omit for all accounts")] string? accountId = null,
-        [Description("Number of contacts to retrieve")] int count = 50)
+        [Description("Number of contacts to retrieve")] int count = 50,
+        CancellationToken cancellationToken = default)
     {
         logger.LogInformation("Searching contacts: queryLength={QueryLength}, accountId={AccountId}, count={Count}",
             query?.Length ?? 0, accountId, count);
@@ -62,7 +63,7 @@ public sealed class SearchContactsTool(
                 try
                 {
                     var provider = providerFactory.GetProvider(account!.Provider);
-                    var contacts = await provider.SearchContactsAsync(account.Id, query, count, CancellationToken.None);
+                    var contacts = await provider.SearchContactsAsync(account.Id, query, count, cancellationToken);
                     return contacts;
                 }
                 catch (Exception ex)
