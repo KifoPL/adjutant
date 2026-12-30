@@ -60,78 +60,31 @@ public sealed class YourToolName(
 }
 ```
 
-### Step 2: Register in Dependency Injection
+### Step 2: Register the Tool
 
-Add to `src/Adjutant.Core/Configuration/ServiceCollectionExtensions.cs`:
+Add it to `WithAdjutantTools` in `src/Adjutant.Core/Configuration/McpServerBuilderExtensions.cs`. Both
+servers call this method:
 
 ```csharp
-public static IServiceCollection AddAdjutantCore(this IServiceCollection services)
-{
-    // ... existing registrations ...
-    
-    // Register your new tool
-    services.AddSingleton<YourToolName>();
-    
-    return services;
-}
-```
-
-### Step 3: Register with MCP Server
-
-Add to **both** server Program.cs files:
-
-**`src/Adjutant.StdioServer/Program.cs`:**
-```csharp
-services.AddMcpServer()
+builder
     .WithTools<ListAccountsTool>()
     // ... existing tools ...
     .WithTools<YourToolName>()  // Add your tool
-    .WithStdioServerTransport();
-```
-
-**`src/Adjutant.HttpServer/Program.cs`:**
-```csharp
-services.AddMcpServer()
-    .WithTools<ListAccountsTool>()
-    // ... existing tools ...
-    .WithTools<YourToolName>()  // Add your tool
-    .WithHttpServerTransport();
 ```
 
 ## Multi-Account Query Pattern
 
-When querying across multiple accounts, use this pattern:
+`AccountQuery` picks the accounts that permit the operation and queries them in parallel. An account
+that fails becomes an entry in `warnings`:
 
 ```csharp
-var accounts = string.IsNullOrWhiteSpace(accountId)
-    ? await accountRegistry.GetAllAccountsAsync()
-    : [await accountRegistry.GetAccountAsync(accountId)];
-
-var tasks = accounts
-    .Where(a => a.Enabled)
-    .Select(async account =>
-    {
-        try
-        {
-            var provider = providerFactory.GetProviderService(account.Provider);
-            var results = await provider.GetDataAsync(account.Id, parameters);
-            return results.Select(r => new { accountId = account.Id, data = r });
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Error querying account {AccountId}", account.Id);
-            return Enumerable.Empty<dynamic>();
-        }
-    });
-
-var allResults = (await Task.WhenAll(tasks)).SelectMany(r => r);
+var warnings = new List<object>();
+var accounts = await AccountQuery.SelectAccountsAsync(
+    accountRegistry, accountId, AccountPermission.EmailRead, warnings, logger, "your_tool");
+var emails = await AccountQuery.RunAsync(
+    accounts, providerFactory, warnings, logger, "your_tool", "emails",
+    (provider, account) => provider.GetEmailsAsync(account.Id, count, cancellationToken: cancellationToken));
 ```
-
-**Key Points:**
-- Use `Task.WhenAll()` for parallel execution across accounts
-- Wrap each account query in try-catch to prevent one failure from affecting others
-- Filter for enabled accounts only
-- Include `accountId` in results for multi-account queries
 
 ## Provider Service Pattern
 

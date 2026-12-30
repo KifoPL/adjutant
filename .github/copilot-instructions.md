@@ -111,8 +111,7 @@ See [Common Code Patterns](instructions/patterns.md#mcp-tool-implementation-patt
 **Quick checklist:**
 - [ ] Create tool class in `src/Adjutant.Core/Tools/` with `[McpServerToolType]` attribute
 - [ ] Add tool method with `[McpServerTool]` attribute and descriptions
-- [ ] Register in `ServiceCollectionExtensions.cs` as Singleton
-- [ ] Register in both `StdioServer/Program.cs` and `HttpServer/Program.cs` with `.WithTools<YourTool>()`
+- [ ] Register it in `McpServerBuilderExtensions.WithAdjutantTools` with `.WithTools<YourTool>()` (used by both servers)
 - [ ] Return JSON-serialized strings, not objects
 - [ ] Use proper error handling with try-catch
 - [ ] Add tests in `src/Adjutant.Tests/Tools`
