@@ -1240,22 +1240,8 @@ public class M365ProviderService : IM365ProviderService
             var authProvider = new BearerTokenAuthenticationProvider(token);
             var graphClient = new GraphServiceClient(authProvider);
 
-            var contacts = await graphClient.Me.Contacts.GetAsync(config =>
-            {
-                config.QueryParameters.Top = count;
-                config.QueryParameters.Filter = $"startswith(displayName,'{query}') or startswith(givenName,'{query}') or startswith(surname,'{query}')";
-                config.QueryParameters.Orderby = ["displayName"];
-                config.QueryParameters.Select = ["id", "displayName", "givenName", "surname", "emailAddresses", "mobilePhone", "businessPhones", "homePhones", "jobTitle", "companyName", "department", "homeAddress", "businessAddress", "otherAddress", "birthday", "personalNotes", "createdDateTime", "lastModifiedDateTime"];
-            }, cancellationToken);
-
-            var result = new List<Models.Contact>();
-            if (contacts?.Value != null)
-            {
-                foreach (var contact in contacts.Value)
-                {
-                    result.Add(MapGraphContact(contact, accountId));
-                }
-            }
+            var contacts = await GraphContactSearch.FindAsync(graphClient, query, count, cancellationToken);
+            var result = contacts.Select(c => MapGraphContact(c, accountId)).ToList();
 
             _logger.LogInformation("Search returned {Count} contacts from M365 account {AccountId} for a query of {QueryLength} chars",
                 result.Count, accountId, query.Length);

@@ -860,7 +860,8 @@ Get contacts from specific account or all accounts.
 ```
 
 #### `search_contacts`
-Search contacts by name, email, company, or other criteria.
+Search contacts by name, email, company, or other criteria. Microsoft accounts match the start of a
+name or company, and an email address only in full.
 
 **Parameters**:
 - `accountId` (optional): Specific account ID, or omit for all accounts

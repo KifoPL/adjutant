@@ -46,7 +46,8 @@ the same folder scope as `flaggedOnly`. Pins exist only on accounts with
 
 Full-text search across subject and body. Date filters are ISO-8601
 (`2026-02-01`); both ends are included, and a `toDate` without a time covers
-that whole day. Fans out across all accounts when `accountId` is omitted. Same return shape as `get_emails`. On Microsoft accounts the
+that whole day. Fans out across all accounts when `accountId` is omitted.
+Same return shape as `get_emails`. On Microsoft accounts the
 default search spans the mailbox (Sent Items and other folders), not just
 the inbox — see the duplicate-copies pitfall below — but it does not
 return messages in Deleted Items.
