@@ -261,20 +261,6 @@ public sealed partial class AccountConfigurationService : IAccountConfigurationS
         return Task.CompletedTask;
     }
 
-    public async Task<bool> AccountExistsAsync(string accountId, CancellationToken ct = default)
-    {
-        await _fileLock.WaitAsync(ct);
-        try
-        {
-            var (_, accountsArray) = await ReadConfigAsync(ct);
-            return FindAccountIndex(accountsArray, accountId) >= 0;
-        }
-        finally
-        {
-            _fileLock.Release();
-        }
-    }
-
     // ── Private helpers ──────────────────────────────────────────────
 
     private static string GetConfigPath()

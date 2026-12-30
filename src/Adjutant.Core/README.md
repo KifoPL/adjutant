@@ -9,7 +9,6 @@ This is the core class library for the Adjutant server implementation, containin
 - `EmailMessage.cs` - Unified email message representation
 - `CalendarEvent.cs` - Unified calendar event representation
 - `CalendarInfo.cs` - Calendar metadata
-- `TimeSlot.cs` - Available time slot representation
 
 ### Services (`/Services`)
 - `IProviderService.cs` - Base interface for all provider services
