@@ -18,12 +18,13 @@ public sealed class BulkDeleteEmailsTool(
     IProviderServiceFactory providerFactory,
     ILogger<BulkDeleteEmailsTool> logger)
 {
-    private static readonly SemaphoreSlim Throttle = new(10);
+    private const int MaxParallel = 10;
     private const int MaxBatchSize = 50;
 
     [McpServerTool, Description("Delete multiple emails in a single batch operation. More efficient than calling delete_email repeatedly.")]
     public async Task<string> BulkDeleteEmails(
-        [Description("Array of emails to delete, each with 'accountId' and 'emailId'. Maximum 50 items. Obtain values from get_emails or search_emails.")] BulkEmailItem[] items)
+        [Description("Array of emails to delete, each with 'accountId' and 'emailId'. Maximum 50 items. Obtain values from get_emails or search_emails.")] BulkEmailItem[] items,
+        CancellationToken cancellationToken = default)
     {
         logger.LogInformation("Bulk deleting emails");
 
@@ -45,9 +46,11 @@ public sealed class BulkDeleteEmailsTool(
             // Resolve accounts once per unique accountId
             var accounts = await ToolGuard.ResolveBulkAccountsAsync(accountRegistry, items);
 
+            // Per call, so one slow mail server does not hold up other batches
+            using var throttle = new SemaphoreSlim(MaxParallel);
             var results = await Task.WhenAll(items.Select(async item =>
             {
-                await Throttle.WaitAsync();
+                await throttle.WaitAsync(cancellationToken);
                 try
                 {
                     var (account, error) = accounts[item.AccountId];
@@ -55,7 +58,7 @@ public sealed class BulkDeleteEmailsTool(
                         return new BulkResultItem(item.EmailId, item.AccountId, false, error);
 
                     var provider = providerFactory.GetProvider(account.Provider);
-                    await provider.DeleteEmailAsync(item.AccountId, item.EmailId, CancellationToken.None);
+                    await provider.DeleteEmailAsync(item.AccountId, item.EmailId, cancellationToken);
                     return new BulkResultItem(item.EmailId, item.AccountId, true, null);
                 }
                 catch (Exception ex)
@@ -65,7 +68,7 @@ public sealed class BulkDeleteEmailsTool(
                 }
                 finally
                 {
-                    Throttle.Release();
+                    throttle.Release();
                 }
             }));
 

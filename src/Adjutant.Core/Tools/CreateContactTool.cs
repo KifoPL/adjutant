@@ -28,7 +28,8 @@ public sealed class CreateContactTool(
         [Description("Job title")] string? jobTitle = null,
         [Description("Company name")] string? companyName = null,
         [Description("Notes about the contact")] string? notes = null,
-        [Description("Exact name of the target CardDAV address book (case-insensitive). Requires accountId. Omit to use the first writable address book.")] string? addressBookName = null)
+        [Description("Exact name of the target CardDAV address book (case-insensitive). Requires accountId. Omit to use the first writable address book.")] string? addressBookName = null,
+        CancellationToken cancellationToken = default)
     {
         // Clients often send "" for optional parameters they don't use; treat that as omitted,
         // the same way a blank accountId falls back to smart routing.
@@ -74,13 +75,13 @@ public sealed class CreateContactTool(
 
                 contactId = await davProvider.CreateContactInAddressBookAsync(
                     account.Id, displayName, targetBook, givenName, surname,
-                    emailAddresses, phoneNumbers, jobTitle, companyName, notes, CancellationToken.None);
+                    emailAddresses, phoneNumbers, jobTitle, companyName, notes, cancellationToken);
             }
             else
             {
                 contactId = await provider.CreateContactAsync(
                     account.Id, displayName, givenName, surname,
-                    emailAddresses, phoneNumbers, jobTitle, companyName, notes, CancellationToken.None);
+                    emailAddresses, phoneNumbers, jobTitle, companyName, notes, cancellationToken);
             }
 
             var result = new

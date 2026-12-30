@@ -22,6 +22,7 @@
     <ProjectReference Include="../Adjutant.Core/Adjutant.Core.csproj" />
     <ProjectReference Include="../Adjutant.Auth/Adjutant.Auth.csproj" />
     <ProjectReference Include="../Adjutant.HttpServer/Adjutant.HttpServer.csproj" />
+    <ProjectReference Include="../Adjutant.Cli/Adjutant.Cli.csproj" />
   </ItemGroup>
   <ItemGroup>
     <None Update="TestData/**/*" CopyToOutputDirectory="PreserveNewest" />

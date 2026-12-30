@@ -27,7 +27,8 @@ public sealed class SearchEmailsTool(
         [Description("Only return emails received on or before this date (ISO 8601 format, e.g. '2026-02-28'). A date without a time covers that whole day.")] DateTime? toDate = null,
         [Description("Folder to search instead of the default scope: 'inbox', 'archive', 'trash', 'spam', 'drafts', 'sentitems' (aliases 'deleteditems'='trash', 'junkemail'='spam'), or a folder ID (Microsoft), label ID (Google) or folder name (IMAP). Use this to find a message after move_email.")] string? folder = null,
         [Description("If true, only return flagged emails (starred on Gmail)")] bool flaggedOnly = false,
-        [Description("If true, only return emails pinned in Outlook. Works on Microsoft 365 and Outlook.com accounts (emailPins in list_accounts); other accounts are skipped.")] bool pinnedOnly = false)
+        [Description("If true, only return emails pinned in Outlook. Works on Microsoft 365 and Outlook.com accounts (emailPins in list_accounts); other accounts are skipped.")] bool pinnedOnly = false,
+        CancellationToken cancellationToken = default)
     {
         logger.LogInformation("Searching emails: queryLength={QueryLength}, accountId={AccountId}, count={Count}, folder={Folder}, flaggedOnly={FlaggedOnly}, pinnedOnly={PinnedOnly}",
             query?.Length ?? 0, accountId, count, folder, flaggedOnly, pinnedOnly);
@@ -78,7 +79,7 @@ public sealed class SearchEmailsTool(
                 {
                     var provider = providerFactory.GetProvider(account!.Provider);
                     var emails = await provider.SearchEmailsAsync(
-                        account.Id, query, count, fromDate, toDate, folder, flaggedOnly, pinnedOnly, CancellationToken.None);
+                        account.Id, query, count, fromDate, toDate, folder, flaggedOnly, pinnedOnly, cancellationToken);
                     return emails;
                 }
                 catch (Exception ex)

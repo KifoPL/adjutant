@@ -22,7 +22,8 @@ public sealed class FlagEmailTool(
     public async Task<string> FlagEmail(
         [Description("Account ID that owns the email. Obtain from the accountId field returned by get_emails or search_emails.")] string accountId,
         [Description("Email message ID to flag. Obtain from the id field returned by get_emails or search_emails.")] string emailId,
-        [Description("True to flag (star) the email, false to remove the flag")] bool isFlagged)
+        [Description("True to flag (star) the email, false to remove the flag")] bool isFlagged,
+        CancellationToken cancellationToken = default)
     {
         logger.LogInformation("Flagging email: accountId={AccountId}, emailId={EmailId}, isFlagged={IsFlagged}",
             accountId, emailId, isFlagged);
@@ -35,7 +36,7 @@ public sealed class FlagEmailTool(
         try
         {
             var provider = providerFactory.GetProvider(account.Provider);
-            await provider.SetEmailFlagAsync(accountId, emailId, isFlagged, CancellationToken.None);
+            await provider.SetEmailFlagAsync(accountId, emailId, isFlagged, cancellationToken);
 
             var response = new
             {

@@ -22,7 +22,8 @@ public sealed class MarkEmailAsReadTool(
     public async Task<string> MarkEmailAsRead(
         [Description("Account ID that owns the email. Obtain from the accountId field returned by get_emails or search_emails.")] string accountId,
         [Description("Email message ID to mark. Obtain from the id field returned by get_emails or search_emails.")] string emailId,
-        [Description("True to mark as read, false to mark as unread")] bool isRead)
+        [Description("True to mark as read, false to mark as unread")] bool isRead,
+        CancellationToken cancellationToken = default)
     {
         logger.LogInformation("Marking email as read: accountId={AccountId}, emailId={EmailId}, isRead={IsRead}",
             accountId, emailId, isRead);
@@ -35,7 +36,7 @@ public sealed class MarkEmailAsReadTool(
         try
         {
             var provider = providerFactory.GetProvider(account.Provider);
-            await provider.MarkEmailAsReadAsync(accountId, emailId, isRead, CancellationToken.None);
+            await provider.MarkEmailAsReadAsync(accountId, emailId, isRead, cancellationToken);
 
             var response = new
             {

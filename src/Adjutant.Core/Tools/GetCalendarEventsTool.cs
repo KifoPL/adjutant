@@ -28,7 +28,8 @@ public sealed class GetCalendarEventsTool(
         [Description("Account ID to query, or omit to query all enabled accounts. Obtain from list_accounts.")] string? accountId = null,
         [Description("Calendar ID to query, or omit for all calendars. Obtain from list_calendars, or pass 'primary' for the account's default calendar (also the value returned for default-calendar events). Requires accountId when using 'primary'. If accountId is omitted, calendarId is used to identify the account automatically when it exists in exactly one account.")] string? calendarId = null,
         [Description("Maximum number of events to return per account (default 50)")] int count = 50,
-        [Description("Include attendeeDetails (each attendee's email, name, responseStatus, type, isOrganizer) on every event. Default false; large meetings make the result much bigger.")] bool includeAttendeeDetails = false)
+        [Description("Include attendeeDetails (each attendee's email, name, responseStatus, type, isOrganizer) on every event. Default false; large meetings make the result much bigger.")] bool includeAttendeeDetails = false,
+        CancellationToken cancellationToken = default)
     {
         var tz = TimeZoneHelper.TryGetTimeZone(timeZone);
         if (tz == null)
@@ -73,7 +74,7 @@ public sealed class GetCalendarEventsTool(
             }
             else
             {
-                accountId = await ResolveAccountForCalendarAsync(enabledAccounts, calendarId);
+                accountId = await ResolveAccountForCalendarAsync(enabledAccounts, calendarId, cancellationToken);
                 validAccounts = new List<AccountInfo> { await ToolGuard.RequireAccountAsync(accountRegistry, accountId) };
             }
         }
@@ -156,7 +157,7 @@ public sealed class GetCalendarEventsTool(
                         // A ListCalendarsAsync failure shouldn't block the read, so we fall through.
                         try
                         {
-                            var calendars = await provider.ListCalendarsAsync(account.Id, CancellationToken.None);
+                            var calendars = await provider.ListCalendarsAsync(account.Id, cancellationToken);
                             if (!calendars.Any(c => c.Id == calendarId))
                             {
                                 lock (warnings)
@@ -177,7 +178,7 @@ public sealed class GetCalendarEventsTool(
                     }
 
                     var events = await provider.GetCalendarEventsAsync(
-                        account.Id, calendarId, queryStart, queryEnd, fetchCount, CancellationToken.None);
+                        account.Id, calendarId, queryStart, queryEnd, fetchCount, cancellationToken);
 
                     // Keep only events on the requested local days, then apply count per account.
                     return events
@@ -262,7 +263,8 @@ public sealed class GetCalendarEventsTool(
     /// Finds the one enabled, calendar-capable account that owns <paramref name="calendarId"/>.
     /// Throws when no account or more than one does.
     /// </summary>
-    private async Task<string> ResolveAccountForCalendarAsync(List<AccountInfo> enabledAccounts, string calendarId)
+    private async Task<string> ResolveAccountForCalendarAsync(
+        List<AccountInfo> enabledAccounts, string calendarId, CancellationToken cancellationToken)
     {
         try
         {
@@ -275,7 +277,7 @@ public sealed class GetCalendarEventsTool(
                 try
                 {
                     var prov = providerFactory.GetProvider(acc.Provider);
-                    var cals = await prov.ListCalendarsAsync(acc.Id, CancellationToken.None);
+                    var cals = await prov.ListCalendarsAsync(acc.Id, cancellationToken);
                     return cals.Any(c => c.Id == calendarId) ? acc.Id : null;
                 }
                 catch (Exception ex)
