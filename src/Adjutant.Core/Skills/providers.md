@@ -91,8 +91,8 @@ given account.
 - **Folders**: IMAP folder names are mailbox-specific. The destination
   aliases map to the account's configured folders: `inbox` →
   `inboxFolder`, `sentitems` → `sentFolder`, `trash`/`deleteditems` →
-  `trashFolder`, `spam`/`junkemail` → `junkFolder` (falling back to the
-  server's `\Junk` folder), `drafts` → `draftsFolder` (falling back to
+  `trashFolder`, `spam`/`junkemail` → `junkFolder` (each falling back to
+  the server's `\Sent`, `\Trash` or `\Junk` folder), `drafts` → `draftsFolder` (falling back to
   the server's `\Drafts` folder, then to a top-level folder named
   `Drafts`). `archive` uses the server's SPECIAL-USE folder (`\Archive`,
   else Gmail's `\All`) when advertised, otherwise a folder with that

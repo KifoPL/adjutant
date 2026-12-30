@@ -32,6 +32,9 @@ internal sealed class ScriptedImapServer : IDisposable
     /// <summary>The folders that messages were appended to, in order.</summary>
     public List<string> Appended { get; } = [];
 
+    /// <summary>The folders that messages were copied to, in order. The server has no MOVE, so a move is a copy.</summary>
+    public List<string> Copied { get; } = [];
+
     /// <summary>The folders that were opened, in order.</summary>
     public List<string> Opened { get; } = [];
 
@@ -91,7 +94,10 @@ internal sealed class ScriptedImapServer : IDisposable
                     await reader.ReadLineAsync();
                     ok = $"[APPENDUID 1 {Appended.Count}] done";
                     break;
-                case "UID":
+                case "UID" when args.StartsWith("COPY", StringComparison.Ordinal):
+                    Copied.Add(args.Split(' ', 3)[2].Trim('"'));
+                    break;
+                case "UID" when args.StartsWith("SEARCH", StringComparison.Ordinal):
                     await writer.WriteLineAsync("* SEARCH");
                     break;
             }
@@ -102,7 +108,7 @@ internal sealed class ScriptedImapServer : IDisposable
     /// <summary>Whether a LIST with these arguments (<c>"" pattern</c>, or with SPECIAL-USE) returns the folder.</summary>
     private static bool Lists(string args, (string Name, string Attributes) folder)
     {
-        if (args.StartsWith("(SPECIAL-USE)", StringComparison.Ordinal) && !folder.Attributes.Contains("\\Drafts"))
+        if (args.StartsWith("(SPECIAL-USE)", StringComparison.Ordinal) && !Regex.IsMatch(folder.Attributes, @"\\(Drafts|Sent|Trash|Junk)"))
             return false;
         var pattern = Regex.Escape(args[(args.LastIndexOf(' ') + 1)..].Trim('"'))
             .Replace("%", "[^.]*").Replace("\\*", ".*");

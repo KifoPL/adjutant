@@ -651,12 +651,7 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
 
         try
         {
-            await WithImapAsync(cfg, async imap =>
-            {
-                var sent = await imap.GetFolderAsync(cfg.SentFolder, cancellationToken);
-                await sent.OpenAsync(FolderAccess.ReadWrite, cancellationToken);
-                await sent.AppendAsync(message, MessageFlags.Seen, DateTimeOffset.Now, cancellationToken);
-            }, cancellationToken);
+            await FileSentCopyAsync(cfg, message, cancellationToken);
         }
         catch (Exception ex)
         {
@@ -665,6 +660,14 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
                 cfg.SentFolder, cfg.AccountId);
         }
     }
+
+    internal Task FileSentCopyAsync(ImapAccountConfig cfg, MimeMessage message, CancellationToken cancellationToken) =>
+        WithImapAsync(cfg, async imap =>
+        {
+            var sent = await ResolveFolderAsync(imap, cfg, "sentitems", cancellationToken);
+            await sent.OpenAsync(FolderAccess.ReadWrite, cancellationToken);
+            await sent.AppendAsync(message, MessageFlags.Seen, DateTimeOffset.Now, cancellationToken);
+        }, cancellationToken);
 
     // ── Drafts ───────────────────────────────────────────────────────
 
@@ -922,7 +925,7 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
             var folder = await OpenFolderAsync(client, folderName, FolderAccess.ReadWrite, cancellationToken);
             EnsureUidValidity(folder, uidValidity, accountId, folderName);
 
-            var trash = await client.GetFolderAsync(cfg.TrashFolder, cancellationToken);
+            var trash = await ResolveFolderAsync(client, cfg, "trash", cancellationToken);
             await folder.MoveToAsync(new[] { new UniqueId(uid) }, trash, cancellationToken);
         }, cancellationToken);
     }
@@ -1047,13 +1050,14 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
             {
                 return await client.GetFolderAsync(configured, ct);
             }
-            catch (FolderNotFoundException) when (wellKnown == WellKnownMailFolder.Spam)
+            catch (FolderNotFoundException ex) when (SpecialUseFor(wellKnown) is not null)
             {
-                // The junk folder default is Gmail's; other hosts usually advertise \Junk.
-                return GetSpecialFolder(client, SpecialFolder.Junk)
+                // The defaults are Gmail's names; other hosts usually mark these folders instead.
+                var (mark, setting) = SpecialUseFor(wellKnown)!.Value;
+                return GetSpecialFolder(client, mark)
                     ?? throw new ProviderOperationException(
                         $"IMAP folder '{configured}' for '{destination}' was not found on account " +
-                        $"'{cfg.AccountId}', and the server has no \\Junk folder. Set 'junkFolder' in the account's providerConfig.");
+                        $"'{cfg.AccountId}', and the server has no \\{mark} folder. Set '{setting}' in the account's providerConfig.", ex);
             }
         }
 
@@ -1076,6 +1080,16 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
                 "Pass the literal folder name instead.", ex);
         }
     }
+
+    /// <summary>The server's mark for a folder whose configured name may not exist, and the setting that names it.</summary>
+    private static (SpecialFolder Mark, string Setting)? SpecialUseFor(WellKnownMailFolder folder) =>
+        folder switch
+        {
+            WellKnownMailFolder.Sent => (SpecialFolder.Sent, "sentFolder"),
+            WellKnownMailFolder.Trash => (SpecialFolder.Trash, "trashFolder"),
+            WellKnownMailFolder.Spam => (SpecialFolder.Junk, "junkFolder"),
+            _ => null
+        };
 
     private static IMailFolder? GetSpecialFolder(ImapClient client, SpecialFolder folder)
     {

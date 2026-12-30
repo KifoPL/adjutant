@@ -384,6 +384,9 @@ account's effective permissions.
 | `junkFolder`   | `[Gmail]/Spam`       |
 | `draftsFolder` | none: found automatically, see below |
 
+If the Sent, Trash or Junk folder with the configured (or default) name doesn't exist, the folder that
+the server marks as SPECIAL-USE `\Sent`, `\Trash` or `\Junk` is used instead.
+
 `draftsFolder` names the folder that the draft tools write to and that the `drafts` alias reads.
 Without it, that is the server's SPECIAL-USE `\Drafts` folder, else the only top-level folder named
 `Drafts` (in any letter case; under `INBOX` on servers that keep all folders there). If neither
