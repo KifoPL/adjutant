@@ -191,7 +191,7 @@ graph TD
 - DPAPI encryption (Windows), Keychain (macOS)
 
 **Google Accounts**:
-- FileDataStore: `~/.credentials/adjutant/{accountId}/`
+- FileDataStore: `google/{accountId}/` in the data directory
 - Per-account directory isolation
 
 **Key Security Features**:

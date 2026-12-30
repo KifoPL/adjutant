@@ -391,7 +391,7 @@ Fetch the bytes of one inbound attachment. Two modes.
 Send email from specific account (requires explicit account selection or smart routing).
 
 **Parameters**:
-- `accountId` (optional): Specific account, or let router decide
+- `accountId` (optional): Specific account, or omit it to let the server choose
 - `to`: Recipient email address (can be array)
 - `subject`: Email subject
 - `body`: Email body content
@@ -712,7 +712,7 @@ Other providers don't support this tool yet.
 Create calendar event in specific calendar (requires explicit account selection or smart routing).
 
 **Parameters**:
-- `accountId` (optional): Specific account, or let router decide
+- `accountId` (optional): Specific account, or omit it to let the server choose
 - `calendarId` (optional): Specific calendar within account
 - `subject`: Event subject
 - `start`: Start date/time (ISO 8601)
@@ -798,7 +798,7 @@ Delete calendar event (requires organizer permissions or edit access).
 
 **Parameters**:
 - `eventId`: Event ID to delete (required)
-- `accountId` (optional): Specific account, or let router decide
+- `accountId` (optional): Specific account, or omit it to let the server choose
 - `calendarId` (optional): Specific calendar within account
 
 **Returns**:
@@ -818,7 +818,7 @@ Respond to a calendar event invitation with accept, tentative, or decline.
 **Parameters**:
 - `eventId`: Event ID to respond to (required)
 - `response`: Response type - 'accept', 'tentative', or 'decline' (required)
-- `accountId` (optional): Specific account, or let router decide
+- `accountId` (optional): Specific account, or omit it to let the server choose
 - `calendarId` (optional): Specific calendar within account
 - `comment` (optional): Optional comment to include with response
 
@@ -987,7 +987,7 @@ For read operations (get_emails, get_calendar_events, get_contacts, etc.), when 
 ```
 User: "Show me my unread emails"
 → MCP tool: get_emails(unreadOnly=true)
-→ Router: No accountId, execute on all accounts
+→ No accountId: run on all accounts
 → Parallel queries: [work-account, tenant2-account, personal-gmail]
 → Results merged: 45 unread emails across 3 accounts
 → Sorted by date descending
@@ -998,8 +998,8 @@ User: "Show me my unread emails"
 
 For write operations (send_email, create_event, create_contact, etc.), exactly ONE account must be selected:
 
-1. **Router Decision**: Smart router determines best account
-2. **Ambiguity Handling**: If unclear, ask user to specify
+1. **Named account**: `accountId`, when given
+2. **Otherwise a default**: for `send_email` the accounts whose `domains` contain the first recipient's domain, or else every account that permits the operation. The highest `priority` wins
 3. **Execution**: Perform operation on selected account only
 4. **Confirmation**: Return which account was used
 
@@ -1007,7 +1007,7 @@ For write operations (send_email, create_event, create_contact, etc.), exactly O
 ```
 User: "Send email to john@acme.com about project update"
 → MCP tool: send_email(to="john@acme.com", ...)
-→ Router: Extract domain "acme.com" → matches "acme-work" account
+→ Extract domain "acme.com" → matches "acme-work" account
 → Execute: Send via acme-work account
 → Return: { success: true, accountUsed: "acme-work" }
 ```
@@ -1072,11 +1072,13 @@ AI Assistant receives: "Find a 1-hour slot next week where I'm free across all c
 
 Workflow:
 1. Calculate date range (next week)
-2. Call find_available_times(duration=60, startDate, endDate)
-3. Analyze all accounts' calendars in parallel
-4. Return slots where ALL accounts are free
-5. Present options to user
+2. Call get_calendar_events(timeZone, startDate, endDate) without accountId
+3. Look for gaps that are free in every account
+4. Present options to user
 ```
+
+`find_available_times` does this on the server, but only for one on-premises Exchange account and its
+attendees.
 
 ### Example 5: Smart Email Sending
 ```
@@ -1084,8 +1086,8 @@ AI Assistant receives: "Send email to sarah@example.com saying I'll be 10 minute
 
 Workflow:
 1. Call send_email(to="sarah@example.com", body="...")
-2. Router extracts domain "example.com"
-3. Router finds account with matching domain: "work-account"
+2. The server takes the domain "example.com"
+3. It finds the account with matching domain: "work-account"
 4. Send via work-account
 5. Confirm: "Sent from your work account"
 ```

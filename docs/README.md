@@ -32,7 +32,7 @@ This documentation is organized into focused topics:
 ### Configuration & Setup
 - **[Installation](INSTALLATION.md)** - Install binaries or build from source, configure accounts, connect a client
 - **[Deployment](DEPLOYMENT.md)** - Self-contained publishing, install layout, upgrades, and rollbacks
-- **[Configuration](configuration.md)** - All configuration examples (accounts, router, telemetry)
+- **[Configuration](configuration.md)** - All configuration examples (accounts, provider records, sign-in, logging)
 - **[Onboarding](onboarding.md)** - CLI tool usage and account setup workflow
 - **[Local Models](local-models.md)** - Recommended models for local routing with Ollama
 
@@ -41,7 +41,7 @@ This documentation is organized into focused topics:
 - **[Microsoft 365](M365-SETUP.md)**, **[Google Workspace](GOOGLE-SETUP.md)**, **[IMAP](IMAP-SETUP.md)**
 
 ### Observability & Implementation
-- **[Telemetry](telemetry.md)** - OpenTelemetry setup, logging, tracing, and metrics
+- **[Telemetry](telemetry.md)** - Where the server logs go
 - **[Implementation Plan](implementation-plan.md)** - Development phases, next steps, and success metrics
 
 ## Quick Links
@@ -64,6 +64,5 @@ MIT or Apache 2.0 - permissive to encourage adoption
 
 ### Value Proposition
 - No existing solution handles multi-tenant M365 + Google Workspace
-- Configurable AI backend allows users to choose privacy/cost tradeoff
 - Leverages proven MCP implementations
 - Open source enables community contributions and customization

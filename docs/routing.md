@@ -189,7 +189,7 @@ Request: {
 
 ## Backend Configuration
 
-See [Configuration](configuration.md#router-configuration) for detailed configuration examples.
+See [Configuration](configuration.md) for detailed configuration examples.
 
 ### Ollama Local
 ```json

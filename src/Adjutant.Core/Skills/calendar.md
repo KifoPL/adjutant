@@ -272,7 +272,8 @@ respond_to_event(eventId, "accept",
 
 ### Find availability before scheduling
 
-There is no dedicated free-busy tool. Fetch your events for the target
+`find_available_times` works only on on-premises Exchange accounts. For
+other accounts, fetch your events for the target
 window with `get_calendar_events` and check for gaps manually. For
 multi-account availability, fan out and merge.
 

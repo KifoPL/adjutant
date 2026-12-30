@@ -2,7 +2,7 @@
 
 ## Overview
 
-Adjutant uses JSON configuration files for accounts, routing, and telemetry settings. Configuration supports environment variables and encrypted sections.
+Adjutant uses JSON configuration files for accounts and server settings. Any setting can also come from an environment variable.
 
 ## Configuration Location
 
@@ -13,6 +13,7 @@ Adjutant stores all user-specific data in a consistent location:
 %LOCALAPPDATA%\Adjutant\
 ├── appsettings.json          # Main configuration file
 ├── msal_cache_*.bin          # M365/Outlook.com token caches (encrypted)
+├── google\{accountId}\       # Google tokens
 └── logs\                     # Server logs
     └── adjutant-*.log
 ```
@@ -21,10 +22,9 @@ Adjutant stores all user-specific data in a consistent location:
 ```
 ~/.local/share/Adjutant/
 ├── appsettings.json          # Main configuration file
+├── google/{accountId}/       # Google tokens
 └── logs/                     # Server logs
     └── adjutant-*.log
-~/.credentials/adjutant/  # Google token storage
-└── {accountId}/
 ```
 
 ### Configuration Loading Priority
@@ -147,17 +147,7 @@ the configuration system, and so are named exactly as written: `ADJUTANT_CONFIG`
           "ClientId": "abcdef12-3456-7890-abcd-ef1234567890"
         }
       }
-    ],
-    "Router": {
-      "Backend": "ollama",
-      "Model": "phi3.5:3.8b",
-      "Endpoint": "http://localhost:11434",
-      "Temperature": 0.1,
-      "MaxTokens": 500,
-      "TimeoutSeconds": 10,
-      "FallbackToDefault": true,
-      "DefaultAccountId": "work-account"
-    }
+    ]
   }
 }
 ```
@@ -578,88 +568,6 @@ exist on the machine. When an `add-*-account` command replaces an
 account that uses a record, the account keeps the record only when the record would not change or
 refuse any of the new values. Otherwise the CLI prints a warning, drops the link, and the account
 uses the values that you entered.
-
-## Router Configuration
-
-### Ollama (Local)
-
-```json
-{
-  "router": {
-    "backend": "ollama",
-    "model": "phi3.5:3.8b",
-    "endpoint": "http://localhost:11434",
-    "temperature": 0.1,
-    "maxTokens": 500,
-    "timeoutSeconds": 10,
-    "fallbackToDefault": true,
-    "defaultAccountId": "work-account"
-  }
-}
-```
-
-### OpenAI
-
-```json
-{
-  "router": {
-    "backend": "openai",
-    "model": "gpt-4o-mini",
-    "apiKey": "sk-...",
-    "temperature": 0.1,
-    "maxTokens": 500,
-    "timeoutSeconds": 10
-  }
-}
-```
-
-**Environment Variable**: `ADJUTANT_Router__ApiKey=sk-...`
-
-### Anthropic
-
-```json
-{
-  "router": {
-    "backend": "anthropic",
-    "model": "claude-3-haiku-20240307",
-    "apiKey": "sk-ant-...",
-    "temperature": 0.1,
-    "maxTokens": 500,
-    "timeoutSeconds": 10
-  }
-}
-```
-
-### Azure OpenAI
-
-```json
-{
-  "router": {
-    "backend": "azure-openai",
-    "endpoint": "https://your-resource.openai.azure.com/",
-    "deploymentName": "gpt-4o-mini",
-    "apiKey": "...",
-    "apiVersion": "2024-02-15-preview",
-    "temperature": 0.1,
-    "maxTokens": 500
-  }
-}
-```
-
-### Custom Endpoint
-
-```json
-{
-  "router": {
-    "backend": "custom",
-    "endpoint": "https://your-inference-server.com/v1/chat/completions",
-    "apiKey": "...",
-    "model": "your-model-name",
-    "temperature": 0.1,
-    "maxTokens": 500
-  }
-}
-```
 
 ## Logging
 
@@ -1205,17 +1113,7 @@ account. It does not change this list. A private host must be on both lists.
 
 **Use environment variables instead**:
 ```bash
-export ADJUTANT_Router__ApiKey="sk-..."
 export ADJUTANT_Adjutant__Accounts__0__ProviderConfig__clientSecret="GOCSPX-..."
-```
-
-**Or use encrypted configuration sections** (future enhancement):
-```json
-{
-  "router": {
-    "apiKey": "encrypted:AQAAANCMnd8BFd..."
-  }
-}
 ```
 
 ### Token Storage
@@ -1224,7 +1122,7 @@ export ADJUTANT_Adjutant__Accounts__0__ProviderConfig__clientSecret="GOCSPX-..."
 
 Tokens are stored separately:
 - **Microsoft**: `%LOCALAPPDATA%/Adjutant/msal_cache_{accountId}.bin` (encrypted)
-- **Google**: `~/.credentials/adjutant/{accountId}/` (JSON files)
+- **Google**: `google/{accountId}/` in the data directory (JSON files)
 
 See [Authentication](authentication.md#per-account-token-storage) for details.
 
@@ -1236,13 +1134,10 @@ On startup, Adjutant validates:
 2. **Unique IDs**: No duplicate account IDs
 3. **Valid providers**: Provider must be "microsoft365", "outlook.com", "google", "imap",
    "dav", "exchange" (on-premises EWS), "ics" or "json"
-4. **Router backend**: Supported backend type
-5. **Telemetry settings**: Valid exporter configurations
 
 Validation errors prevent server startup with clear error messages.
 
 ## Dynamic Configuration Updates
 
-**Not supported in v1.0**. Configuration changes require server restart.
-
-**Future enhancement**: Watch for configuration file changes and reload accounts dynamically.
+The servers watch `appsettings.json` and reload the accounts and provider records when it changes. Settings
+that are read once at startup, such as `ExternalBaseUrl` for the session cookie, need a restart.
