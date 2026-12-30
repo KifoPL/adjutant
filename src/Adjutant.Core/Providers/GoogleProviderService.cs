@@ -166,13 +166,41 @@ public class GoogleProviderService : IGoogleProviderService
             request.Q = string.IsNullOrEmpty(request.Q) ? filter.Query : $"{request.Q} {filter.Query}";
     }
 
+    private const string StarredLabel = "STARRED";
+
+    /// <summary>The Gmail query for a message list, or <c>null</c> for no query.</summary>
+    internal static string? BuildListQuery(bool unreadOnly, bool flaggedOnly) =>
+        (unreadOnly, flaggedOnly) switch
+        {
+            (true, true) => "is:unread is:starred",
+            (true, false) => "is:unread",
+            (false, true) => "is:starred",
+            _ => null
+        };
+
+    /// <summary>
+    /// Adds the star filter to a search. The parentheses keep an OR in the caller's query from
+    /// taking <c>is:starred</c> as one of its alternatives.
+    /// </summary>
+    internal static string BuildSearchQuery(string query, bool flaggedOnly) =>
+        flaggedOnly ? $"({query}) is:starred" : query;
+
+    /// <summary>The label change that stars or unstars a message.</summary>
+    internal static ModifyMessageRequest BuildFlagRequest(bool isFlagged) =>
+        isFlagged
+            ? new ModifyMessageRequest { AddLabelIds = [StarredLabel] }
+            : new ModifyMessageRequest { RemoveLabelIds = [StarredLabel] };
+
     public async Task<IEnumerable<EmailMessage>> GetEmailsAsync(
         string accountId, 
         int count = 20, 
         bool unreadOnly = false, 
         string? folder = null,
+        bool flaggedOnly = false,
+        bool pinnedOnly = false,
         CancellationToken cancellationToken = default)
     {
+        if (pinnedOnly) throw EmailPins.Unsupported();
         var credential = await GetCredentialAsync(accountId, cancellationToken);
 
         try
@@ -181,7 +209,7 @@ public class GoogleProviderService : IGoogleProviderService
             
             var request = service.Users.Messages.List("me");
             request.MaxResults = count;
-            request.Q = unreadOnly ? "is:unread" : null;
+            request.Q = BuildListQuery(unreadOnly, flaggedOnly);
             ApplyFolder(request, folder);
             
             var response = await request.ExecuteAsync(cancellationToken);
@@ -219,8 +247,11 @@ public class GoogleProviderService : IGoogleProviderService
         DateTime? fromDate = null, 
         DateTime? toDate = null, 
         string? folder = null,
+        bool flaggedOnly = false,
+        bool pinnedOnly = false,
         CancellationToken cancellationToken = default)
     {
+        if (pinnedOnly) throw EmailPins.Unsupported();
         var credential = await GetCredentialAsync(accountId, cancellationToken);
 
         try
@@ -228,7 +259,7 @@ public class GoogleProviderService : IGoogleProviderService
             var service = CreateGmailService(credential);
             
             // Build Gmail search query
-            var searchQuery = query;
+            var searchQuery = BuildSearchQuery(query, flaggedOnly);
             if (fromDate.HasValue)
             {
                 searchQuery += $" after:{fromDate.Value:yyyy/MM/dd}";
@@ -848,6 +879,30 @@ public class GoogleProviderService : IGoogleProviderService
         {
             _logger.LogError(ex, "Error marking email {EmailId} as {ReadStatus} for Google account {AccountId}", 
                 emailId, isRead ? "read" : "unread", accountId);
+            throw;
+        }
+    }
+
+    public async Task SetEmailFlagAsync(
+        string accountId,
+        string emailId,
+        bool isFlagged,
+        CancellationToken cancellationToken = default)
+    {
+        var credential = await GetCredentialAsync(accountId, cancellationToken);
+
+        try
+        {
+            var service = CreateGmailService(credential);
+            await service.Users.Messages.Modify(BuildFlagRequest(isFlagged), "me", emailId).ExecuteAsync(cancellationToken);
+
+            _logger.LogInformation("Set star of email {EmailId} to {IsFlagged} for Google account {AccountId}",
+                emailId, isFlagged, accountId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error setting star of email {EmailId} to {IsFlagged} for Google account {AccountId}",
+                emailId, isFlagged, accountId);
             throw;
         }
     }
@@ -1744,8 +1799,7 @@ public class GoogleProviderService : IGoogleProviderService
         var toList = ParseEmailAddresses(to);
         var ccList = ParseEmailAddresses(cc);
 
-        // Parse date
-        var receivedDate = ParseDateHeader(date);
+        var receivedDate = GetReceivedDate(message.InternalDate, date);
 
         // Get body
         var body = includeBody ? GetMessageBody(message) : (message.Snippet ?? string.Empty);
@@ -1768,6 +1822,7 @@ public class GoogleProviderService : IGoogleProviderService
             BodyFormat = bodyFormat,
             ReceivedDateTime = receivedDate,
             IsRead = !message.LabelIds?.Contains("UNREAD") ?? true,
+            IsFlagged = message.LabelIds?.Contains(StarredLabel) ?? false,
             IsDraft = IsDraftMessage(message),
             DraftId = IsDraftMessage(message) ? draftId : null,
             HasAttachments = message.Payload?.Parts?.Any(p => !string.IsNullOrEmpty(p.Filename)) ?? false,
@@ -1781,8 +1836,23 @@ public class GoogleProviderService : IGoogleProviderService
     /// Parses an RFC 2822 Date header to UTC, honoring the header's offset rather than
     /// the server's local zone. Returns <see cref="DateTime.MinValue"/> if unparseable.
     /// </summary>
+    /// <remarks>
+    /// Uses MimeKit because <see cref="DateTimeOffset.TryParse(string, out DateTimeOffset)"/> rejects
+    /// valid headers that end in a zone comment, such as <c>+0000 (UTC)</c>.
+    /// </remarks>
     internal static DateTime ParseDateHeader(string? date) =>
-        DateTimeOffset.TryParse(date, out var parsed) ? parsed.UtcDateTime : DateTime.MinValue;
+        !string.IsNullOrEmpty(date) && MimeKit.Utils.DateUtils.TryParse(date, out var parsed)
+            ? parsed.UtcDateTime
+            : DateTime.MinValue;
+
+    /// <summary>
+    /// When Gmail received the message, in UTC. Falls back to the sender's Date header if Gmail
+    /// gave no <c>internalDate</c> (milliseconds since the Unix epoch).
+    /// </summary>
+    internal static DateTime GetReceivedDate(long? internalDate, string? dateHeader) =>
+        internalDate is { } milliseconds
+            ? DateTimeOffset.FromUnixTimeMilliseconds(milliseconds).UtcDateTime
+            : ParseDateHeader(dateHeader);
 
     private static string GetHeader(IList<MessagePartHeader> headers, string name)
     {

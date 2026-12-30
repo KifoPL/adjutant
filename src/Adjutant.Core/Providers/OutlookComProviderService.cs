@@ -75,6 +75,8 @@ public class OutlookComProviderService : IOutlookComProviderService
         int count = 20, 
         bool unreadOnly = false, 
         string? folder = null,
+        bool flaggedOnly = false,
+        bool pinnedOnly = false,
         CancellationToken cancellationToken = default)
     {
         var token = await GetAccessTokenAsync(accountId, cancellationToken);
@@ -88,12 +90,9 @@ public class OutlookComProviderService : IOutlookComProviderService
             {
                 config.QueryParameters.Top = count;
                 config.QueryParameters.Orderby = ["receivedDateTime desc"];
-                config.QueryParameters.Select = ["id", "subject", "from", "toRecipients", "ccRecipients", "receivedDateTime", "isRead", "hasAttachments", "bodyPreview", "isDraft"];
-                
-                if (unreadOnly)
-                {
-                    config.QueryParameters.Filter = "isRead eq false";
-                }
+                config.QueryParameters.Select = ["id", "subject", "from", "toRecipients", "ccRecipients", "receivedDateTime", "isRead", "hasAttachments", "bodyPreview", "isDraft", "flag"];
+                config.QueryParameters.Filter = GraphMailFlags.ListFilter(unreadOnly, flaggedOnly, pinnedOnly);
+                config.QueryParameters.Expand = [GraphMailPins.Expand];
             }, cancellationToken);
 
             var result = new List<EmailMessage>();
@@ -114,6 +113,8 @@ public class OutlookComProviderService : IOutlookComProviderService
                         BodyFormat = "text",
                         ReceivedDateTime = message.ReceivedDateTime?.UtcDateTime ?? DateTime.MinValue,
                         IsRead = message.IsRead ?? false,
+                        IsFlagged = GraphMailFlags.IsFlagged(message),
+                        IsPinned = GraphMailPins.IsPinned(message),
                         HasAttachments = message.HasAttachments ?? false,
                         IsDraft = message.IsDraft ?? false,
                         DraftId = message.IsDraft == true ? message.Id : null
@@ -138,6 +139,8 @@ public class OutlookComProviderService : IOutlookComProviderService
         DateTime? fromDate = null, 
         DateTime? toDate = null, 
         string? folder = null,
+        bool flaggedOnly = false,
+        bool pinnedOnly = false,
         CancellationToken cancellationToken = default)
     {
         var token = await GetAccessTokenAsync(accountId, cancellationToken);
@@ -154,31 +157,45 @@ public class OutlookComProviderService : IOutlookComProviderService
                 query.Length, fromDate, toDate);
 
             // $orderby is not supported with $search — sort client-side instead. Request more
-            // results when dates are filtered client-side.
-            var top = (fromDate.HasValue || toDate.HasValue) ? count * 3 : count;
-            string[] select = ["id", "subject", "from", "toRecipients", "ccRecipients", "receivedDateTime", "isRead", "hasAttachments", "bodyPreview", "isDraft"];
+            // results when dates, flags or pins are filtered client-side.
+            var pickOut = flaggedOnly || pinnedOnly;
+            var top = pickOut ? GraphMailFlags.SearchPageSize : (fromDate.HasValue || toDate.HasValue) ? count * 3 : count;
+            string[] select = ["id", "subject", "from", "toRecipients", "ccRecipients", "receivedDateTime", "isRead", "hasAttachments", "bodyPreview", "isDraft", "flag"];
             var search = GraphSearchQueryBuilder.Build(query);
+
+            var folderId = folder is null ? null : MailFolderAliases.ToGraphDestinationId(folder);
+            var pinnedIds = pinnedOnly
+                ? await GraphMailPins.GetPinnedIdsAsync(graphClient, folderId, cancellationToken)
+                : await GraphMailPins.TryGetPinnedIdsAsync(graphClient, folderId, _logger, cancellationToken);
+            if (pinnedOnly && pinnedIds!.Count == 0)
+                return [];
 
             // Without a folder, search the whole mailbox. Mailbox-wide $search doesn't return
             // messages in Deleted Items, so pass a folder (e.g. "trash") to search there.
-            var messages = folder is null
+            var messages = folderId is null
                 ? await graphClient.Me.Messages.GetAsync(config =>
                 {
                     config.QueryParameters.Top = top;
                     config.QueryParameters.Select = select;
                     config.QueryParameters.Search = search;
                 }, cancellationToken)
-                : await graphClient.Me.MailFolders[MailFolderAliases.ToGraphDestinationId(folder)].Messages.GetAsync(config =>
+                : await graphClient.Me.MailFolders[folderId].Messages.GetAsync(config =>
                 {
                     config.QueryParameters.Top = top;
                     config.QueryParameters.Select = select;
                     config.QueryParameters.Search = search;
                 }, cancellationToken);
 
+            var found = pickOut
+                ? await GraphMailFlags.CollectAsync(graphClient, messages, count, fromDate, toDate,
+                    m => (!flaggedOnly || GraphMailFlags.IsFlagged(m)) && (!pinnedOnly || pinnedIds!.Contains(m.Id ?? string.Empty)),
+                    cancellationToken)
+                : messages?.Value;
+
             var result = new List<EmailMessage>();
-            if (messages?.Value != null)
+            if (found != null)
             {
-                foreach (var message in messages.Value)
+                foreach (var message in found)
                 {
                     var receivedDate = message.ReceivedDateTime?.UtcDateTime ?? DateTime.MinValue;
                     
@@ -201,6 +218,8 @@ public class OutlookComProviderService : IOutlookComProviderService
                         BodyFormat = "text",
                         ReceivedDateTime = receivedDate,
                         IsRead = message.IsRead ?? false,
+                        IsFlagged = GraphMailFlags.IsFlagged(message),
+                        IsPinned = pinnedIds?.Contains(message.Id ?? string.Empty),
                         HasAttachments = message.HasAttachments ?? false,
                         IsDraft = message.IsDraft ?? false,
                         DraftId = message.IsDraft == true ? message.Id : null
@@ -236,7 +255,8 @@ public class OutlookComProviderService : IOutlookComProviderService
 
             var message = await graphClient.Me.Messages[emailId].GetAsync(config =>
             {
-                config.QueryParameters.Select = ["id", "subject", "from", "toRecipients", "ccRecipients", "receivedDateTime", "isRead", "hasAttachments", "body", "internetMessageHeaders", "isDraft"];
+                config.QueryParameters.Select = ["id", "subject", "from", "toRecipients", "ccRecipients", "receivedDateTime", "isRead", "hasAttachments", "body", "internetMessageHeaders", "isDraft", "flag"];
+                config.QueryParameters.Expand = [GraphMailPins.Expand];
             }, cancellationToken);
 
             if (message == null)
@@ -277,6 +297,8 @@ public class OutlookComProviderService : IOutlookComProviderService
                 BodyFormat = message.Body?.ContentType == BodyType.Html ? "html" : "text",
                 ReceivedDateTime = message.ReceivedDateTime?.UtcDateTime ?? DateTime.MinValue,
                 IsRead = message.IsRead ?? false,
+                IsFlagged = GraphMailFlags.IsFlagged(message),
+                IsPinned = GraphMailPins.IsPinned(message),
                 HasAttachments = message.HasAttachments ?? false,
                 IsDraft = message.IsDraft ?? false,
                 DraftId = message.IsDraft == true ? message.Id : null,
@@ -562,6 +584,54 @@ public class OutlookComProviderService : IOutlookComProviderService
         {
             _logger.LogError(ex, "Error marking email {EmailId} as {ReadStatus} for Outlook.com account {AccountId}", 
                 emailId, isRead ? "read" : "unread", accountId);
+            throw;
+        }
+    }
+
+    public async Task SetEmailFlagAsync(
+        string accountId,
+        string emailId,
+        bool isFlagged,
+        CancellationToken cancellationToken = default)
+    {
+        var token = await GetAccessTokenAsync(accountId, cancellationToken);
+
+        try
+        {
+            var graphClient = new GraphServiceClient(new BearerTokenAuthenticationProvider(token));
+            await GraphMailFlags.SetAsync(graphClient, emailId, isFlagged, cancellationToken);
+
+            _logger.LogInformation("Set flag of email {EmailId} to {IsFlagged} for Outlook.com account {AccountId}",
+                emailId, isFlagged, accountId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error setting flag of email {EmailId} to {IsFlagged} for Outlook.com account {AccountId}",
+                emailId, isFlagged, accountId);
+            throw;
+        }
+    }
+
+    public async Task SetEmailPinAsync(
+        string accountId,
+        string emailId,
+        bool isPinned,
+        CancellationToken cancellationToken = default)
+    {
+        var token = await GetAccessTokenAsync(accountId, cancellationToken);
+
+        try
+        {
+            var graphClient = new GraphServiceClient(new BearerTokenAuthenticationProvider(token));
+            await GraphMailPins.SetAsync(graphClient, emailId, isPinned, cancellationToken);
+
+            _logger.LogInformation("Set pin of email {EmailId} to {IsPinned} for Outlook.com account {AccountId}",
+                emailId, isPinned, accountId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error setting pin of email {EmailId} to {IsPinned} for Outlook.com account {AccountId}",
+                emailId, isPinned, accountId);
             throw;
         }
     }

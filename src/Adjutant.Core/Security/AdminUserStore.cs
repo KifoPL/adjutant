@@ -55,6 +55,12 @@ public sealed class AdminUserStore : IAdminUserStore
     /// <summary>The file version that has roles. Older files (no version) get <see cref="MigrateRoles"/>.</summary>
     public const int RolesVersion = 2;
 
+    /// <summary>
+    /// The file version in which every record was offered an authority. Files of
+    /// <see cref="RolesVersion"/> get <see cref="BindAuthorities"/>.
+    /// </summary>
+    public const int AuthoritiesVersion = 3;
+
     private List<AdminUser> _users = [];
     private int _version;
 
@@ -98,13 +104,14 @@ public sealed class AdminUserStore : IAdminUserStore
         }
     }
 
-    public AdminSignInResult RecordSignIn(string email, string provider, string? subject, string? authority = null)
+    public AdminSignInResult RecordSignIn(string email, string provider, string? subject, string? authority = null, string? clientId = null)
     {
         var normalized = AdminEmailAllowList.Normalize(email)
             ?? throw new ArgumentException("An email address is required.", nameof(email));
 
         var now = DateTimeOffset.UtcNow;
         authority = NormalizeAuthority(authority);
+        clientId = string.IsNullOrWhiteSpace(clientId) ? null : clientId.Trim();
 
         lock (_gate)
         {
@@ -117,6 +124,7 @@ public sealed class AdminUserStore : IAdminUserStore
                     Provider = provider,
                     Subject = subject,
                     Authority = authority,
+                    ClientId = clientId,
                     FirstSeenUtc = now,
                     LastSeenUtc = now
                 });
@@ -142,6 +150,8 @@ public sealed class AdminUserStore : IAdminUserStore
             }
 
             // The same rule for the authority: a record without one adopts the current authority.
+            // BindAuthorities leaves only few of them: the provider was not configured at that
+            // start, or someone removed the value on the host to let the user in again.
             if (existing.Authority is not null && authority is not null &&
                 !string.Equals(NormalizeAuthority(existing.Authority), authority, StringComparison.Ordinal))
             {
@@ -159,6 +169,8 @@ public sealed class AdminUserStore : IAdminUserStore
                 Provider = provider,
                 Subject = existing.Subject ?? subject,
                 Authority = existing.Authority ?? authority,
+                // The subject matched, so it is valid for the client ID in use now.
+                ClientId = clientId ?? existing.ClientId,
                 FirstSeenUtc = first ? now : existing.FirstSeenUtc,
                 LastSeenUtc = now
             };
@@ -256,6 +268,59 @@ public sealed class AdminUserStore : IAdminUserStore
             _logger.LogInformation(
                 "Upgraded the console user store to roles: {Count} user(s) are instance administrators",
                 _users.Count(u => u.Role == UserRole.InstanceAdmin));
+            return true;
+        }
+    }
+
+    public bool BindAuthorities(Func<string, string?> currentAuthority)
+    {
+        lock (_gate)
+        {
+            if (_version >= AuthoritiesVersion)
+                return false;
+
+            // This writes the later version, which would make MigrateRoles skip its upgrade.
+            if (_version < RolesVersion)
+                throw new InvalidOperationException($"Call {nameof(MigrateRoles)} before {nameof(BindAuthorities)}.");
+
+            var bound = 0;
+            var unbound = 0;
+            for (var i = 0; i < _users.Count; i++)
+            {
+                if (!_users[i].HasSignedIn || _users[i].Authority is not null)
+                    continue;
+
+                if (NormalizeAuthority(currentAuthority(_users[i].Provider)) is { } authority)
+                {
+                    _users[i] = _users[i] with { Authority = authority };
+                    bound++;
+                }
+                else
+                {
+                    unbound++;
+                }
+            }
+
+            // Saved even when nothing changed: the version is what makes a later start skip this,
+            // so that a provider that is changed after the upgrade is not taken as the binding.
+            _version = AuthoritiesVersion;
+            Save();
+
+            if (bound > 0)
+            {
+                _logger.LogInformation(
+                    "Bound {Count} console user(s) from before the authority check to the current authority of their sign-in provider",
+                    bound);
+            }
+
+            if (unbound > 0)
+            {
+                _logger.LogWarning(
+                    "{Count} console user(s) have no bound authority, because their sign-in provider is not configured. " +
+                    "Each one takes the authority of their next sign-in. See \"Authority binding\" in docs/security.md.",
+                    unbound);
+            }
+
             return true;
         }
     }

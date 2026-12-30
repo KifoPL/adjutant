@@ -120,6 +120,8 @@ public class EmailSummaryItem
     }
     private readonly DateTime _receivedDateTime;
     public bool IsRead { get; init; }
+    public bool IsFlagged { get; init; }
+    public bool? IsPinned { get; init; }
     public bool HasAttachments { get; init; }
     
     /// <summary>

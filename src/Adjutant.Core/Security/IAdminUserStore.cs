@@ -27,7 +27,8 @@ public interface IAdminUserStore
     /// <see cref="AdminSignInResult.AuthorityMismatch"/> result means the sign-in must be refused.
     /// </summary>
     /// <param name="authority">The OIDC authority of the provider now. Null when it is not known.</param>
-    AdminSignInResult RecordSignIn(string email, string provider, string? subject, string? authority = null);
+    /// <param name="clientId">The client ID of the provider now. Null when it is not known.</param>
+    AdminSignInResult RecordSignIn(string email, string provider, string? subject, string? authority = null, string? clientId = null);
 
     /// <summary>
     /// Forgets a user, unbinding their subject. Returns false when unknown. The console does not
@@ -77,4 +78,14 @@ public interface IAdminUserStore
     /// Returns true when this call ran the upgrade.
     /// </summary>
     bool MigrateRoles(IEnumerable<string> allowedEntries) => false;
+
+    /// <summary>
+    /// The one-time upgrade to bound authorities, after <see cref="MigrateRoles"/>. Binds each user
+    /// who signed in before the authority was kept to the authority that their provider has now, so
+    /// a provider that is pointed at another issuer later cannot sign in as them. A record that has
+    /// an authority, or whose provider has none now, stays as it is. The store then records that
+    /// the upgrade ran, so later calls do nothing. Returns true when this call ran the upgrade.
+    /// </summary>
+    /// <param name="currentAuthority">The authority of a provider scheme now, or null when it is not configured.</param>
+    bool BindAuthorities(Func<string, string?> currentAuthority) => false;
 }

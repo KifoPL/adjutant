@@ -176,6 +176,7 @@ public class Program
         // One guarded change at a time on Users and Settings, so the last-admin check holds.
         builder.Services.AddSingleton<ConsoleChangeGate>();
         builder.Services.AddSingleton<ConsoleUsers>();
+        builder.Services.AddSingleton<ConsoleSignInProviders>();
 
         // Background sweeper for the attachment store (uploads land here only
         // in HTTP mode, so eviction is HTTP-side too).
@@ -240,6 +241,8 @@ public class Program
             .WithTools<Adjutant.Core.Tools.EmailDraftTools>()
             .WithTools<Adjutant.Core.Tools.DeleteEmailTool>()
             .WithTools<Adjutant.Core.Tools.MarkEmailAsReadTool>()
+            .WithTools<Adjutant.Core.Tools.FlagEmailTool>()
+            .WithTools<Adjutant.Core.Tools.PinEmailTool>()
             .WithTools<Adjutant.Core.Tools.MoveEmailTool>()
             .WithTools<Adjutant.Core.Tools.BulkDeleteEmailsTool>()
             .WithTools<Adjutant.Core.Tools.BulkMarkEmailsAsReadTool>()

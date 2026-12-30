@@ -230,7 +230,7 @@ blocks, so one can be read-only while the other has full access.
 
 | Flag | Grants |
 |---|---|
-| `emailRead` | Read and manage mail: get, search, details, attachments, delete, move, mark read |
+| `emailRead` | Read and manage mail: get, search, details, attachments, delete, move, mark read, flag, pin |
 | `emailDraft` | Create, update, and delete drafts for a person to review (sending a draft needs `emailSend`) |
 | `emailSend` | Send mail, including mailto unsubscribes and `send_draft` |
 | `calendarRead` | List calendars and read events |
@@ -477,12 +477,27 @@ must choose an enabled record when they add an account. See
 | `Type` | `microsoft365`, `outlook.com`, `google`, `imap`, `exchange`, `dav`, `ics` or `json` (aliases are accepted). The type cannot change after the record is created. |
 | `OrganizationId` | `default`. An account can use only a record of its own organization. |
 | `Enabled` | `false` makes every account that uses the record inactive. |
-| `Settings` | Provider-level keys, with the same names as in an account's `ProviderConfig`: `clientId`, `tenantId`, `scopes`, `imapHost`, `smtpHost`, ports, `ewsUrl`, DAV `preset`, `caldavUrl`, `carddavUrl`. Keys ignore case. |
+| `Settings` | Provider-level keys, with the same names as in an account's `ProviderConfig`. Only the keys in the table below have an effect. Keys ignore case. |
 | `ClientSecret` | Google only. Stored encrypted (`ENC:` prefix). The console never shows it again. |
 | `AllowedHosts` | IMAP, Exchange, DAV and ICS only. The hosts that an account may enter itself. |
 
+| Type | Keys that a record can set |
+|---|---|
+| `microsoft365`, `outlook.com` | `clientId`, `tenantId`, `scopes` |
+| `google` | `clientId`, `scopes` |
+| `imap` | `imapHost`, `imapPort`, `smtpHost`, `smtpPort` |
+| `exchange` | `ewsUrl` |
+| `dav` | `preset`, `caldavUrl`, `carddavUrl` |
+| `ics` | none (use `AllowedHosts`) |
+| `json` | `clientId`, `tenantId` |
+
+The server ignores every other key, and logs a warning with the key names when it loads the record.
+So a record cannot replace an account's own values, such as the user name, the password or the feed
+URL.
+
 A Microsoft 365 or Outlook.com record needs `clientId` and `tenantId`. A Google record needs
-`clientId` and a client secret. A URL setting other than `icsUrl` must be an HTTPS URL.
+`clientId` and a client secret. A URL setting must be an HTTPS URL. A `tenantId`, on a record or an
+account, must be a GUID, a domain name, or a name such as `common`: it goes into the sign-in URL.
 
 **Merge rules.** The server merges a record and an account like this:
 
@@ -507,6 +522,32 @@ organization, or its secret cannot be decrypted, every account that uses it is i
 server loads the account without provider settings. `list_accounts` reports its `status` as
 `providerUnavailable`, and the console shows the reason on the account card.
 
+**Owner confirmation.** An account with an `Owner` is also inactive (`providerChanged`) when the
+record's settings are not the ones that its owner confirmed (see
+[Security](security.md#owner-confirmation)). The server keeps the confirmation on the account:
+
+```json
+"ConfirmedProvider": {
+  "Fingerprint": "v1:8fiF8RrAKxZ5MmfIspKXSIqWj1tkudu_P57fcObZYHo",
+  "Settings": { "imapHost": "imap.example.com", "smtpHost": "smtp.example.com" },
+  "ConfirmedUtc": "2026-12-26T10:00:00.0000000+00:00"
+}
+```
+
+- `Fingerprint` is a hash of the record's `Id`, `Type` and `OrganizationId` and of the settings in
+  the table above. A change to `DisplayName`, `Enabled`, `ClientSecret`, `AllowedHosts` or a key that
+  the server ignores does not change it. Neither does the case of a host, tenant ID or client ID.
+- `Settings` is a copy for the review page. It never holds a secret.
+- Only the server writes `ConfirmedProvider`. When you add an owned account with a `ProviderId` to
+  the file yourself, leave it out: the owner then confirms the record in the console.
+- The first start of an HTTP server with this check confirms the current records for the owned
+  accounts that use one, and sets `Adjutant:ProviderLinksConfirmed` to `true`. It never runs again. A
+  file that this version creates gets the marker at once.
+- When the file is read-only, the server cannot store confirmations, so owned accounts that use a
+  record are inactive, and the server logs a warning. Make the file writable and restart.
+- An older version ignores both values, and drops the `ConfirmedProvider` of an account that it
+  saves. After you upgrade again, the owner of such an account confirms once more.
+
 **One-time upgrade.** The first start of an HTTP server with provider records moves existing
 OAuth accounts to records:
 
@@ -530,10 +571,13 @@ they are.
 **Admin REST API.** `GET /admin/providers` lists the records, with `hasClientSecret` in place of
 the secret. It returns `403` to anyone who is not an instance administrator. `POST
 /admin/accounts` and `PUT /admin/accounts/{id}` accept `ProviderId`. On `PUT`, a missing or `null`
-`ProviderId` keeps the current link, and an empty string removes it.
+`ProviderId` keeps the current link, and an empty string removes it. `GET /admin/accounts` shows
+`providerChanged` as the `status` of an account that waits for its owner. There is no endpoint to
+confirm: the REST API signs in with the admin token, which owns no account.
 
 **CLI.** The CLI reads `Adjutant:Providers` and merges records as the server does. `list-accounts`
-has a **Provider Record** column, and shows an account with an unusable record as inactive.
+has a **Provider Record** column, and shows an account with an unusable or unconfirmed record as
+inactive. The CLI never confirms a record.
 `test-account` and `reauth` follow the record, and stop with an error when the record cannot be
 used. `remove-account` still removes such an account, and offers to clear the token caches that
 exist on the machine. When an `add-*-account` command replaces an
@@ -1072,7 +1116,12 @@ sign-in has actually worked:
    unless you override it on the same page.
 
 Replacing a provider counts as starting over: a sign-in recorded through a provider that has
-since been removed does not turn token login off.
+since been removed does not turn token login off. The same applies when you move a provider to a
+different authority, or change the client ID of the Microsoft provider: its users are bound to the
+old one, so in automatic mode token login comes back when no other instance administrator can sign
+in. When token login is **Always off** and nobody else could sign in, **Settings** refuses the
+change. Set it to **Always on** and change the provider. Then clear the bound values on the host (see
+[below](#what-is-enforced-at-sign-in)), let an instance administrator sign in again, and set it back.
 
 Accounts and MCP keys that you create in a token session have no owner. They are in the legacy
 shared scope, which members cannot reach. Give such an account to a user with **Assign owner** on
@@ -1107,11 +1156,17 @@ keeps working, so both forms are valid. Because the encryption is tied to that k
 - The address must match the allow-list.
 - The provider's subject identifier is bound on first sign-in and must match on later ones. An
   email address is not a permanent identifier, so this is what stops a reassigned address from
-  inheriting console access. Clear it by removing the user from `admin-users.json`.
+  inheriting console access. Clear it by removing the user from `admin-users.json`. Microsoft gives
+  a user a different subject for each client ID, so when you change the client ID of the Microsoft
+  provider, remove the `subject` value of its users there and restart; otherwise their sign-ins are
+  refused.
 - The provider's authority (its `Authority` setting) is bound on first sign-in too, and must match
   on later ones. The comparison ignores surrounding spaces, a trailing slash and the case of the
-  scheme and the host. If you move a provider to a different authority, remove the `authority`
-  value of its users in `admin-users.json` and restart; otherwise their sign-ins are refused.
+  scheme and the host. Users from before this check are bound once, at the first start of version
+  3.2.0 or later, to the authority that their provider has then (see
+  [Authority binding](security.md#admin-console-sign-in)). If you move a provider to a
+  different authority, remove the `authority` value of its users in `admin-users.json` and restart; otherwise their sign-ins are refused.
+  **Settings** warns you with the number of users before it saves such a change.
 
 #### Managing users
 

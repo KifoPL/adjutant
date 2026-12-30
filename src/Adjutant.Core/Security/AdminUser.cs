@@ -33,10 +33,21 @@ public sealed record AdminUser
     /// The OIDC authority (issuer) of the provider that bound <see cref="Subject"/>. A subject is
     /// unique only at one authority, so later sign-ins must come from the same authority. When an
     /// administrator points the provider at a different authority, the subject check alone does
-    /// not stop the new authority from asserting any subject. Null in records from before this
-    /// check; the next sign-in binds the current authority.
+    /// not stop the new authority from asserting any subject. Records from before this check got
+    /// the authority of their provider in a one-time upgrade
+    /// (<see cref="IAdminUserStore.BindAuthorities"/>). It is null when that provider was not
+    /// configured then, or when someone removed the value on the host; the next sign-in then
+    /// binds the current authority.
     /// </summary>
     public string? Authority { get; init; }
+
+    /// <summary>
+    /// The client ID of the provider at the last sign-in. Microsoft gives a user a different
+    /// subject for each client ID, so after a change of the client ID the bound
+    /// <see cref="Subject"/> no longer matches. This value shows that; it is not itself checked at
+    /// sign-in. Null in records from before it was kept, until the next sign-in.
+    /// </summary>
+    public string? ClientId { get; init; }
 
     /// <summary>The console role. Records from before roles existed read as <see cref="UserRole.Member"/>
     /// until the one-time upgrade (<see cref="IAdminUserStore.MigrateRoles"/>) runs.</summary>
