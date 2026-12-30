@@ -95,7 +95,7 @@ the configuration system, and so are named exactly as written: `ADJUTANT_CONFIG`
         "DisplayName": "Work Account",
         "Provider": "microsoft365",
         "Enabled": true,
-        "Priority": 1,
+        "Priority": 3,
         "Domains": ["company.com"],
         "Permissions": {
           "emailRead": true,
@@ -128,7 +128,7 @@ the configuration system, and so are named exactly as written: `ADJUTANT_CONFIG`
         "DisplayName": "Personal Gmail",
         "Provider": "google",
         "Enabled": true,
-        "Priority": 3,
+        "Priority": 1,
         "Domains": ["gmail.com"],
         "ProviderConfig": {
           "ClientId": "123456789-abcdefg.apps.googleusercontent.com",
@@ -141,7 +141,7 @@ the configuration system, and so are named exactly as written: `ADJUTANT_CONFIG`
         "DisplayName": "Personal Outlook",
         "Provider": "outlook.com",
         "Enabled": true,
-        "Priority": 4,
+        "Priority": 0,
         "Domains": ["outlook.com", "hotmail.com"],
         "ProviderConfig": {
           "ClientId": "abcdef12-3456-7890-abcd-ef1234567890"
@@ -157,10 +157,6 @@ the configuration system, and so are named exactly as written: `ADJUTANT_CONFIG`
       "TimeoutSeconds": 10,
       "FallbackToDefault": true,
       "DefaultAccountId": "work-account"
-    },
-    "Telemetry": {
-      "Enabled": true,
-      "ServiceName": "adjutant"
     }
   }
 }
@@ -206,7 +202,7 @@ the configuration system, and so are named exactly as written: `ADJUTANT_CONFIG`
 
 **Optional Fields**:
 - `enabled` (default: true): Enable/disable account
-- `priority` (default: 999): Priority for ambiguous routing decisions
+- `priority` (default: 0): When a tool call names no account and several qualify, the one with the highest priority is used. Among equals, it is the first in the file.
 - `domains`: Email domains for smart routing (e.g., ["company.com"])
 - `permissions`: Per-account capability grants — see [Account Permissions](#account-permissions)
 
@@ -665,89 +661,13 @@ uses the values that you entered.
 }
 ```
 
-## OpenTelemetry Configuration
+## Logging
 
-### Console Only (Development)
+Both servers write a daily log file at level Information to the `logs` folder of the data directory and
+keep seven days. The HTTP server also logs to the console. There is no setting for the level or the folder.
 
-```json
-{
-  "telemetry": {
-    "enabled": true,
-    "serviceName": "adjutant",
-    "console": {
-      "enabled": true,
-      "logLevel": "Debug"
-    }
-  }
-}
-```
-
-### OTLP (Production)
-
-```json
-{
-  "telemetry": {
-    "enabled": true,
-    "serviceName": "adjutant",
-    "serviceVersion": "1.0.0",
-    "otlp": {
-      "enabled": true,
-      "endpoint": "http://collector:4317",
-      "protocol": "grpc"
-    },
-    "sampling": {
-      "samplingRate": 0.1
-    },
-    "redaction": {
-      "enabled": true,
-      "redactEmailContent": true,
-      "redactTokens": true
-    }
-  }
-}
-```
-
-### Jaeger (Distributed Tracing)
-
-```json
-{
-  "telemetry": {
-    "enabled": true,
-    "jaeger": {
-      "enabled": true,
-      "agentHost": "localhost",
-      "agentPort": 6831
-    }
-  }
-}
-```
-
-### Azure Monitor
-
-```json
-{
-  "telemetry": {
-    "enabled": true,
-    "azureMonitor": {
-      "enabled": true,
-      "connectionString": "InstrumentationKey=...;IngestionEndpoint=..."
-    }
-  }
-}
-```
-
-### Multiple Exporters
-
-```json
-{
-  "telemetry": {
-    "enabled": true,
-    "console": { "enabled": true },
-    "otlp": { "enabled": true, "endpoint": "http://localhost:4317" },
-    "jaeger": { "enabled": true, "agentHost": "localhost", "agentPort": 6831 }
-  }
-}
-```
+When the `OTEL_EXPORTER_OTLP_ENDPOINT` environment variable is set, the stdio server sends its log to an
+OpenTelemetry collector instead of the file. See [Telemetry](telemetry.md).
 
 ## Security Considerations
 

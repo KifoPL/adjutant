@@ -177,8 +177,7 @@ dotnet run --project src/Adjutant.HttpServer
 
 **Environment Variables:**
 ```bash
-export ADJUTANT_Telemetry__Enabled=true
-export ADJUTANT_Accounts__0__Id=work-account
+export ADJUTANT_Adjutant__Accounts__0__Id=work-account
 ```
 
 ### macOS
@@ -224,11 +223,7 @@ export ADJUTANT_Accounts__0__Id=work-account
              "clientId": "your-client-id"
            }
          }
-       ],
-       "Telemetry": {
-         "Enabled": true,
-         "MinimumLevel": "Information"
-       }
+       ]
      }
    }
    ```
@@ -239,8 +234,8 @@ Any configuration can be overridden with environment variables:
 
 ```bash
 # Format: ADJUTANT_{Section}__{Property}
-export ADJUTANT_Telemetry__Enabled=false
-export ADJUTANT_Telemetry__MinimumLevel=Debug
+export ADJUTANT_Adjutant__ExternalBaseUrl=https://example.ts.net
+export ADJUTANT_Adjutant__Drafts__MarkerName=""
 ```
 
 ## Docker

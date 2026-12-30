@@ -257,24 +257,6 @@ logger.LogInformation("Sending email via account {AccountId}", accountId);
 logger.LogDebug("Email body length: {Length} characters", emailBody.Length);
 ```
 
-### Configurable Telemetry
-
-Telemetry should be:
-1. **Optional** - Users can disable it
-2. **Privacy-focused** - No PII in traces/metrics
-3. **Transparent** - Clear about what's collected
-
-```json
-{
-  "Adjutant": {
-    "Telemetry": {
-      "Enabled": true,
-      "MinimumLevel": "Information"
-    }
-  }
-}
-```
-
 ### OpenTelemetry Best Practices
 
 ```csharp

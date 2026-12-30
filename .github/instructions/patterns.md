@@ -213,11 +213,7 @@ var config = builder.Configuration
           "clientId": "client-guid"
         }
       }
-    ],
-    "Telemetry": {
-      "Enabled": true,
-      "MinimumLevel": "Information"
-    }
+    ]
   }
 }
 ```

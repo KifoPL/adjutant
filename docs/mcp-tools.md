@@ -95,7 +95,10 @@ Two behaviours differ by how the account was chosen:
   [No accounts configured](#no-accounts-configured)).
 
 Smart routing (`send_email`, `create_event`, `create_contact`, `delete_event`,
-`respond_to_event`) only ever selects enabled accounts that permit the operation.
+`respond_to_event`) only ever selects enabled accounts that permit the operation. `send_email`
+prefers the accounts whose `domains` contain the first recipient's domain. When several accounts are
+left, the one with the highest [`priority`](configuration.md#microsoft-365-accounts) is used, and among
+equals the first one in the configuration.
 
 An HTTP credential's [account scope](security.md#mcp-account-scoping) applies before account
 permissions. Naming one of the caller's own accounts that the credential excludes returns an
@@ -687,7 +690,7 @@ Other providers don't support this tool yet.
 - `endDate` (optional): last local date inclusive; defaults to six days after `startDate`
 - `durationMinutes` (default: 30): desired meeting length, 5..480
 - `attendees` (optional): email addresses whose free/busy should be included
-- `accountId` (optional): Exchange account ID; otherwise first enabled Exchange account
+- `accountId` (optional): Exchange account ID; otherwise the enabled Exchange account with the highest priority
 - `workDayStartHour` / `workDayEndHour` (defaults: 9 / 18): local working-hour bounds
 - `maxSlots` (default: 20): maximum slots returned
 
