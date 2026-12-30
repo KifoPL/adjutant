@@ -35,7 +35,7 @@
 
 @code {
     [Parameter, EditorRequired]
-    public IExchangeAccountForm Model { get; set; } = default!;
+    public AccountFormBase Model { get; set; } = default!;
 
     /// <summary>False when a provider record supplies the EWS URL.</summary>
     [Parameter]
