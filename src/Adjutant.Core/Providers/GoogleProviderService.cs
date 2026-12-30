@@ -179,11 +179,20 @@ public class GoogleProviderService : IGoogleProviderService
         };
 
     /// <summary>
-    /// Adds the star filter to a search. The parentheses keep an OR in the caller's query from
-    /// taking <c>is:starred</c> as one of its alternatives.
+    /// Adds the star and date filters to a search. The parentheses keep an OR in the caller's
+    /// query from taking <c>is:starred</c> as one of its alternatives. Gmail's <c>before:</c>
+    /// leaves out the day it names, so it gets the day after <paramref name="toDate"/>.
     /// </summary>
-    internal static string BuildSearchQuery(string query, bool flaggedOnly) =>
-        flaggedOnly ? $"({query}) is:starred" : query;
+    internal static string BuildSearchQuery(
+        string query, bool flaggedOnly, DateTime? fromDate = null, DateTime? toDate = null)
+    {
+        var search = flaggedOnly ? $"({query}) is:starred" : query;
+        if (fromDate.HasValue)
+            search += $" after:{fromDate.Value:yyyy/MM/dd}";
+        if (toDate.HasValue)
+            search += $" before:{toDate.Value.AddDays(1):yyyy/MM/dd}";
+        return search;
+    }
 
     /// <summary>The label change that stars or unstars a message.</summary>
     internal static ModifyMessageRequest BuildFlagRequest(bool isFlagged) =>
@@ -259,15 +268,7 @@ public class GoogleProviderService : IGoogleProviderService
             var service = CreateGmailService(credential);
             
             // Build Gmail search query
-            var searchQuery = BuildSearchQuery(query, flaggedOnly);
-            if (fromDate.HasValue)
-            {
-                searchQuery += $" after:{fromDate.Value:yyyy/MM/dd}";
-            }
-            if (toDate.HasValue)
-            {
-                searchQuery += $" before:{toDate.Value:yyyy/MM/dd}";
-            }
+            var searchQuery = BuildSearchQuery(query, flaggedOnly, fromDate, toDate);
 
             var request = service.Users.Messages.List("me");
             request.MaxResults = count;

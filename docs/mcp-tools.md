@@ -161,7 +161,7 @@ Search emails by sender/subject/criteria for specific account or all accounts.
 - `query`: Search query string
 - `count` (default: 20): Max results
 - `fromDate` (optional): Start date for search range
-- `toDate` (optional): End date for search range
+- `toDate` (optional): End date for search range, included. A date without a time covers that whole day
 - `flaggedOnly` (default: false): Only return flagged emails (starred on Gmail)
 - `pinnedOnly` (default: false): Only return emails pinned in Outlook (see [`pin_email`](#pin_email))
 

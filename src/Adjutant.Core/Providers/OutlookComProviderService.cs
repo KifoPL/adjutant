@@ -150,18 +150,8 @@ public class OutlookComProviderService : IOutlookComProviderService
             var authProvider = new BearerTokenAuthenticationProvider(token);
             var graphClient = new GraphServiceClient(authProvider);
 
-            // Microsoft Graph $search and $filter cannot be combined on messages.
-            // Use $search for text search, filter client-side for dates.
-            
             _logger.LogDebug("Searching Outlook.com emails with queryLength: {QueryLength}, fromDate: {FromDate}, toDate: {ToDate}", 
                 query.Length, fromDate, toDate);
-
-            // $orderby is not supported with $search — sort client-side instead. Request more
-            // results when dates, flags or pins are filtered client-side.
-            var pickOut = flaggedOnly || pinnedOnly;
-            var top = pickOut ? GraphMailFlags.SearchPageSize : (fromDate.HasValue || toDate.HasValue) ? count * 3 : count;
-            string[] select = ["id", "subject", "from", "toRecipients", "ccRecipients", "receivedDateTime", "isRead", "hasAttachments", "bodyPreview", "isDraft", "flag"];
-            var search = GraphSearchQueryBuilder.Build(query);
 
             var folderId = folder is null ? null : MailFolderAliases.ToGraphDestinationId(folder);
             var pinnedIds = pinnedOnly
@@ -170,64 +160,34 @@ public class OutlookComProviderService : IOutlookComProviderService
             if (pinnedOnly && pinnedIds!.Count == 0)
                 return [];
 
-            // Without a folder, search the whole mailbox. Mailbox-wide $search doesn't return
-            // messages in Deleted Items, so pass a folder (e.g. "trash") to search there.
-            var messages = folderId is null
-                ? await graphClient.Me.Messages.GetAsync(config =>
-                {
-                    config.QueryParameters.Top = top;
-                    config.QueryParameters.Select = select;
-                    config.QueryParameters.Search = search;
-                }, cancellationToken)
-                : await graphClient.Me.MailFolders[folderId].Messages.GetAsync(config =>
-                {
-                    config.QueryParameters.Top = top;
-                    config.QueryParameters.Select = select;
-                    config.QueryParameters.Search = search;
-                }, cancellationToken);
-
-            var found = pickOut
-                ? await GraphMailFlags.CollectAsync(graphClient, messages, count, fromDate, toDate,
-                    m => (!flaggedOnly || GraphMailFlags.IsFlagged(m)) && (!pinnedOnly || pinnedIds!.Contains(m.Id ?? string.Empty)),
-                    cancellationToken)
-                : messages?.Value;
+            Func<Message, bool>? wanted = flaggedOnly || pinnedOnly
+                ? m => (!flaggedOnly || GraphMailFlags.IsFlagged(m)) && (!pinnedOnly || pinnedIds!.Contains(m.Id ?? string.Empty))
+                : null;
+            var found = await GraphMailSearch.FindAsync(
+                graphClient, query, folderId, count, fromDate, toDate, wanted, cancellationToken);
 
             var result = new List<EmailMessage>();
-            if (found != null)
+            foreach (var message in found)
             {
-                foreach (var message in found)
+                result.Add(new EmailMessage
                 {
-                    var receivedDate = message.ReceivedDateTime?.UtcDateTime ?? DateTime.MinValue;
-                    
-                    // Apply client-side date filtering if specified
-                    if (fromDate.HasValue && receivedDate < fromDate.Value)
-                        continue;
-                    if (toDate.HasValue && receivedDate > toDate.Value)
-                        continue;
-                    
-                    result.Add(new EmailMessage
-                    {
-                        Id = message.Id ?? string.Empty,
-                        AccountId = accountId,
-                        Subject = message.Subject ?? string.Empty,
-                        From = message.From?.EmailAddress?.Address ?? string.Empty,
-                        FromName = message.From?.EmailAddress?.Name ?? string.Empty,
-                        To = message.ToRecipients?.Select(r => r.EmailAddress?.Address ?? string.Empty).ToList() ?? [],
-                        Cc = message.CcRecipients?.Select(r => r.EmailAddress?.Address ?? string.Empty).ToList() ?? [],
-                        Body = message.BodyPreview ?? string.Empty,
-                        BodyFormat = "text",
-                        ReceivedDateTime = receivedDate,
-                        IsRead = message.IsRead ?? false,
-                        IsFlagged = GraphMailFlags.IsFlagged(message),
-                        IsPinned = pinnedIds?.Contains(message.Id ?? string.Empty),
-                        HasAttachments = message.HasAttachments ?? false,
-                        IsDraft = message.IsDraft ?? false,
-                        DraftId = message.IsDraft == true ? message.Id : null
-                    });
-                    
-                    if (result.Count >= count)
-                        break;
-                }
+                    Id = message.Id ?? string.Empty,
+                    AccountId = accountId,
+                    Subject = message.Subject ?? string.Empty,
+                    From = message.From?.EmailAddress?.Address ?? string.Empty,
+                    FromName = message.From?.EmailAddress?.Name ?? string.Empty,
+                    To = message.ToRecipients?.Select(r => r.EmailAddress?.Address ?? string.Empty).ToList() ?? [],
+                    Cc = message.CcRecipients?.Select(r => r.EmailAddress?.Address ?? string.Empty).ToList() ?? [],
+                    Body = message.BodyPreview ?? string.Empty,
+                    BodyFormat = "text",
+                    ReceivedDateTime = message.ReceivedDateTime?.UtcDateTime ?? DateTime.MinValue,
+                    IsRead = message.IsRead ?? false,
+                    IsFlagged = GraphMailFlags.IsFlagged(message),
+                    IsPinned = pinnedIds?.Contains(message.Id ?? string.Empty),
+                    HasAttachments = message.HasAttachments ?? false,
+                    IsDraft = message.IsDraft ?? false,
+                    DraftId = message.IsDraft == true ? message.Id : null
+                });
             }
 
             _logger.LogInformation("Search returned {Count} emails from Outlook.com account {AccountId} for a query of {QueryLength} chars",

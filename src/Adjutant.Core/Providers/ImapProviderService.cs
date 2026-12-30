@@ -415,6 +415,27 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
             _ => SearchQuery.All
         };
 
+    /// <summary>
+    /// The IMAP query for a search. IMAP compares whole days, and BEFORE leaves out the day it
+    /// names, so it gets the day after <paramref name="toDate"/>.
+    /// </summary>
+    internal static SearchQuery BuildSearchQuery(string query, bool flaggedOnly, DateTime? fromDate, DateTime? toDate)
+    {
+        SearchQuery search = string.IsNullOrWhiteSpace(query)
+            ? SearchQuery.All
+            : SearchQuery.SubjectContains(query)
+                .Or(SearchQuery.BodyContains(query))
+                .Or(SearchQuery.FromContains(query));
+
+        if (fromDate.HasValue)
+            search = search.And(SearchQuery.DeliveredAfter(fromDate.Value));
+        if (toDate.HasValue)
+            search = search.And(SearchQuery.DeliveredBefore(toDate.Value.Date.AddDays(1)));
+        if (flaggedOnly)
+            search = search.And(SearchQuery.Flagged);
+        return search;
+    }
+
     public async Task<IEnumerable<EmailMessage>> GetEmailsAsync(
         string accountId, int count = 20, bool unreadOnly = false, string? folder = null,
         bool flaggedOnly = false, bool pinnedOnly = false, CancellationToken cancellationToken = default)
@@ -453,20 +474,7 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
         {
             var (folder, folderName) = await OpenListFolderAsync(client, cfg, requestedFolder, cancellationToken);
 
-            SearchQuery search = string.IsNullOrWhiteSpace(query)
-                ? SearchQuery.All
-                : SearchQuery.SubjectContains(query)
-                    .Or(SearchQuery.BodyContains(query))
-                    .Or(SearchQuery.FromContains(query));
-
-            if (fromDate.HasValue)
-                search = search.And(SearchQuery.DeliveredAfter(fromDate.Value));
-            if (toDate.HasValue)
-                search = search.And(SearchQuery.DeliveredBefore(toDate.Value));
-            if (flaggedOnly)
-                search = search.And(SearchQuery.Flagged);
-
-            var uids = (await folder.SearchAsync(search, cancellationToken))
+            var uids = (await folder.SearchAsync(BuildSearchQuery(query, flaggedOnly, fromDate, toDate), cancellationToken))
                 .OrderByDescending(u => u.Id)
                 .Take(count)
                 .ToList();
