@@ -28,7 +28,7 @@
     </div>
     <div class="col-md-6 mb-3">
         <label class="form-label">Password</label>
-        <InputText class="form-control" type="password" @bind-Value="Model.Password" />
+        <InputText class="form-control" type="password" @bind-Value="Model.Password" placeholder="@PasswordPlaceholder" />
         <div class="form-text">Stored encrypted via ASP.NET DataProtection.</div>
     </div>
 </div>
@@ -36,6 +36,9 @@
 @code {
     [Parameter, EditorRequired]
     public IExchangeAccountForm Model { get; set; } = default!;
+
+    [Parameter]
+    public string PasswordPlaceholder { get; set; } = "";
 
     /// <summary>False when a provider record supplies the EWS URL.</summary>
     [Parameter]

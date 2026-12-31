@@ -452,7 +452,8 @@ once. That is expected.
 
 ### Rate Limiting
 
-Sign-in, the MCP endpoint and the MCP OAuth endpoints are rate limited; everything else is unlimited.
+Sign-in, the MCP endpoint, the MCP OAuth endpoints and refused credentials are rate limited; everything
+else is unlimited.
 
 | Surface | Limit | Partitioned by |
 |---|---|---|
@@ -460,13 +461,21 @@ Sign-in, the MCP endpoint and the MCP OAuth endpoints are rate limited; everythi
 | `/`, `/sse`, `/message`, `/attachments/*` | 240/minute | API key or OAuth token (hashed), or address when absent |
 | `/connect/register` | 10/hour | client address |
 | other `/connect/*`, `/.well-known/*` | 60/minute | client address |
+| Wrong admin tokens on the REST API (`/admin/*` without the console) | 10/minute | client address |
+| Wrong API keys and OAuth tokens on `/`, `/sse`, `/message`, `/attachments/*` | 30/minute | client address |
 
-Rejections return `429` with `Retry-After`. The limiter runs before authentication, so
-credential guessing is throttled before it reaches any validation work.
+Rejections return `429` with `Retry-After`. The limits run before authentication. The last two count
+only refused credentials, so clients with a valid one don't use them up, and the same wrong credential
+counts once a minute, so a client that keeps retrying a revoked key doesn't lock out the others. Once
+an address is over such a limit, the server refuses every credential from it, also a valid one, without
+checking it until the minute ends. Requests that are already in progress at that moment still finish.
 
-The client address is whatever `UseForwardedHeaders` resolved. With the default `ForwardLimit`
-of 1, that is the entry appended by the nearest proxy rather than one a client can supply
-itself — but it does mean the limit is only as trustworthy as the proxy in front of the server.
+The client address is the address of the connection. Behind a reverse proxy, it is the entry that the
+proxy appended to `X-Forwarded-For`, but only when the proxy is on the same host or in
+`Adjutant:Network:TrustedProxies` (see [Configuration](configuration.md#reverse-proxies)). From anyone
+else the server ignores the header, because a client could otherwise choose the address that the limits
+count by. A proxy that is not on the list makes all its clients share one address, and so one limit.
+An IPv6 client counts by its /64 network, except on Tailscale, where devices share one.
 
 See [Configuration](configuration.md#admin-console-sign-in-http-server) for setup.
 
@@ -686,6 +695,11 @@ The IMAP/SMTP, CalDAV/CardDAV (`dav`) and on-premises Exchange (`exchange`) prov
 - ✅ Reduces the chance an accidental log dump, screenshot, or chat paste contains a usable password.
 - ✅ Stops naive `grep` for the password value.
 - ❌ Does **not** protect against full-data-directory compromise — the keystore is right next to the encrypted data. This is intentional: a separate KMS or HSM would be a different feature.
+
+**In the admin console**: the account form never sends a stored password to the browser. An empty
+password field keeps the stored one. When an edit of the account changes the server that it connects
+to, the form asks for the password again. A change to the account's provider record does not ask for
+it: there, [owner confirmation](#owner-confirmation) decides, and an account without an owner needs none.
 
 **Compatibility**:
 - A stored value without the `ENC:` prefix is treated as plaintext and returned as-is. This means manually-edited entries continue to work, and a future migration that re-saves them through the UI will encrypt them.

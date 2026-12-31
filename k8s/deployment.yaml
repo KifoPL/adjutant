@@ -3,7 +3,7 @@
 # do not depend on the namespace your kubectl context happens to default to.
 # Prerequisites:
 #   0. Create the namespace: kubectl create namespace adjutant
-#   1. Create the secret: kubectl apply -f secret.yaml
+#   1. Optional, to set your own admin token: edit secret.yaml, then kubectl apply -f secret.yaml
 #   2. Create the PVC: kubectl apply -f pvc.yaml
 #   3. Deploy: kubectl apply -f deployment.yaml
 #   4. Access via port-forward: kubectl port-forward -n adjutant svc/adjutant 8080:8080
@@ -37,7 +37,7 @@ spec:
         fsGroup: 1000
       containers:
         - name: adjutant
-          image: docker.io/rockylhotka/adjutant:3.2.0
+          image: docker.io/rockylhotka/adjutant:3.3.0
           ports:
             - containerPort: 8080
               name: http
@@ -47,6 +47,8 @@ spec:
                 secretKeyRef:
                   name: adjutant-secrets
                   key: admin-token
+                  # Without the key, the server generates a token on first start and logs it.
+                  optional: true
             # Optional: supply the MCP endpoint API key from the Secret rather than letting the
             # server generate one onto the PVC at first start. Uncomment together with the
             # mcp-api-key entry in secret.yaml.
@@ -60,6 +62,11 @@ spec:
             # cannot work this out itself. Must match tailscale.com/hostname on the Ingress below.
             - name: ADJUTANT_Adjutant__ExternalBaseUrl
               value: "https://adjutant.tail920062.ts.net"
+            # The proxies whose X-Forwarded-For the server believes: the pod network of the cluster,
+            # where the Tailscale proxy runs. 10.42.0.0/16 is the k3s default; change it if yours differs.
+            # Safe while only the ClusterIP service below exposes the server.
+            - name: ADJUTANT_Adjutant__Network__TrustedProxies__0
+              value: "10.42.0.0/16"
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: "http://alloy.loki.svc.cluster.local:4317"
             - name: OTEL_SERVICE_NAME

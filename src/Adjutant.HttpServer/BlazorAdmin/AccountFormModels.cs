@@ -424,10 +424,17 @@ public class EditAccountFormModel : AccountFormBase, IExchangeAccountForm
     public int SmtpPort { get; set; } = ImapProviderService.DefaultSmtpPort;
     public string Username { get; set; } = "";
     /// <summary>
-    /// Password as shown in the form. On load, decrypted via PasswordProtector.
-    /// On save, re-encrypted before being persisted.
+    /// A new password (IMAP, DAV, Exchange). The form never loads the stored one, so the browser
+    /// does not receive it. An empty field keeps the stored password, unless the account now
+    /// connects to another server (see <see cref="NeedsPasswordForNewServer"/>).
     /// </summary>
     public string Password { get; set; } = "";
+
+    /// <summary>True when the account has a stored password.</summary>
+    public bool HasStoredPassword => StoredPassword.Length > 0;
+
+    private string StoredPassword => _storedConfig.GetValueOrDefault("password", "");
+
     public string InboxFolder { get; set; } = ImapProviderService.DefaultInbox;
     public string SentFolder { get; set; } = ImapProviderService.DefaultSent;
     public string TrashFolder { get; set; } = ImapProviderService.DefaultTrash;
@@ -448,6 +455,9 @@ public class EditAccountFormModel : AccountFormBase, IExchangeAccountForm
 
     // The ProviderConfig as stored, before the form changed it.
     private Dictionary<string, string> _storedConfig = new(StringComparer.OrdinalIgnoreCase);
+
+    // The servers that the stored password already goes to.
+    private HashSet<string> _storedServers = new(StringComparer.OrdinalIgnoreCase);
 
     // Discovery overrides aren't on the form. They are carried through an edit unless the
     // connection they were discovered for (preset, username, service URL) changes.
@@ -470,7 +480,7 @@ public class EditAccountFormModel : AccountFormBase, IExchangeAccountForm
         CardDavUrl = config.GetValueOrDefault("carddavUrl", "");
     }
 
-    public static EditAccountFormModel FromAccountInfo(AccountInfo account, PasswordProtector? passwordProtector = null)
+    public static EditAccountFormModel FromAccountInfo(AccountInfo account)
     {
         var model = new EditAccountFormModel
         {
@@ -486,6 +496,7 @@ public class EditAccountFormModel : AccountFormBase, IExchangeAccountForm
             _storedConfig = new Dictionary<string, string>(account.ProviderConfig, StringComparer.OrdinalIgnoreCase)
         };
 
+        model._storedServers = model.ServersOf(model._storedConfig);
         model.LoadPermissions(account.Permissions);
 
         var config = account.ProviderConfig;
@@ -530,10 +541,6 @@ public class EditAccountFormModel : AccountFormBase, IExchangeAccountForm
                 model.SmtpHost = GetConfigValue(config, "smtpHost");
                 if (int.TryParse(GetConfigValue(config, "smtpPort"), out var smtpPort)) model.SmtpPort = smtpPort;
                 model.Username = GetConfigValue(config, "username");
-                var storedPassword = GetConfigValue(config, "password");
-                model.Password = passwordProtector is not null
-                    ? passwordProtector.Unprotect(storedPassword)
-                    : storedPassword;
                 model.InboxFolder = GetConfigValue(config, "inboxFolder");
                 if (string.IsNullOrEmpty(model.InboxFolder)) model.InboxFolder = ImapProviderService.DefaultInbox;
                 model.SentFolder = GetConfigValue(config, "sentFolder");
@@ -552,10 +559,6 @@ public class EditAccountFormModel : AccountFormBase, IExchangeAccountForm
                 model.CalDavUrl = GetConfigValue(davConfig, "caldavUrl");
                 model.CardDavUrl = GetConfigValue(davConfig, "carddavUrl");
                 model.Username = GetConfigValue(config, "username");
-                var davPassword = GetConfigValue(config, "password");
-                model.Password = passwordProtector is not null
-                    ? passwordProtector.Unprotect(davPassword)
-                    : davPassword;
                 model.EnableCalendar = DavHostPolicy.IsEnabled(
                     GetConfigValue(config, "enableCalendar"), defaultValue: model.CalDavUrl.Length > 0);
                 model.EnableContacts = DavHostPolicy.IsEnabled(
@@ -570,10 +573,6 @@ public class EditAccountFormModel : AccountFormBase, IExchangeAccountForm
             case var p when ExchangeEwsProviderService.IsExchangeAccountType(p):
                 model.EwsUrl = GetConfigValue(config, "ewsUrl");
                 model.Username = GetConfigValue(config, "username");
-                var ewsPassword = GetConfigValue(config, "password");
-                model.Password = passwordProtector is not null
-                    ? passwordProtector.Unprotect(ewsPassword)
-                    : ewsPassword;
                 break;
         }
 
@@ -585,6 +584,8 @@ public class EditAccountFormModel : AccountFormBase, IExchangeAccountForm
         var providerConfig = BuildProviderConfig(passwordProtector);
         if (SelectedProvider is not null)
             providerConfig = KeepStoredProviderSettings(EffectiveProviderConfig.AccountOnly(providerConfig, SelectedProvider));
+        if (KeepsStoredPassword && !HasNewServer(providerConfig))
+            providerConfig["password"] = ProtectStored(passwordProtector);
 
         return new AccountInfo
         {
@@ -601,6 +602,49 @@ public class EditAccountFormModel : AccountFormBase, IExchangeAccountForm
             ProviderConfig = providerConfig
         };
     }
+
+    /// <summary>
+    /// Sets the record that the stored account uses, when the page loads. Its servers count as
+    /// servers that the stored password already goes to.
+    /// </summary>
+    public void LoadProviderRecord(ProviderDefinition? provider)
+    {
+        SelectedProvider = provider;
+        _storedServers = ServersOf(WithRecord(_storedConfig));
+    }
+
+    /// <summary>
+    /// True when the password field is empty and the account would connect to a server that the
+    /// stored password does not go to yet. The user must then enter the password again. Without
+    /// this, anyone at an open console session could send the stored password to their own server.
+    /// </summary>
+    public bool NeedsPasswordForNewServer => KeepsStoredPassword && HasNewServer(BuildProviderConfig(null));
+
+    private bool KeepsStoredPassword => HasStoredPassword && string.IsNullOrWhiteSpace(Password);
+
+    private bool HasNewServer(Dictionary<string, string> config) =>
+        !ServersOf(WithRecord(config)).IsSubsetOf(_storedServers);
+
+    private Dictionary<string, string> WithRecord(Dictionary<string, string> config) =>
+        SelectedProvider is null ? config : EffectiveProviderConfig.Merge(config, SelectedProvider, out _);
+
+    /// <summary>The hosts that <paramref name="config"/> sends the password to, with the URLs that a DAV preset implies.</summary>
+    private HashSet<string> ServersOf(Dictionary<string, string> config)
+    {
+        var settings = new Dictionary<string, string>(config, StringComparer.OrdinalIgnoreCase);
+        if (ProviderTypes.Normalize(Provider) == ProviderTypes.Dav)
+            DavHostPolicy.ApplyPreset(null, settings);
+        return settings
+            .Where(kv => EffectiveProviderConfig.IsHostKey(Provider, kv.Key) && !string.IsNullOrWhiteSpace(kv.Value))
+            .Select(kv => EffectiveProviderConfig.ExtractHost(kv.Value) ?? kv.Value.Trim())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    // A password that someone wrote into the file by hand is plaintext until the first save here.
+    private string ProtectStored(PasswordProtector? passwordProtector) =>
+        passwordProtector is null || PasswordProtector.IsProtected(StoredPassword)
+            ? StoredPassword
+            : passwordProtector.Protect(StoredPassword);
 
     /// <summary>
     /// Sets <see cref="SelectedProvider"/>. The fields keep their loaded values: the record's
