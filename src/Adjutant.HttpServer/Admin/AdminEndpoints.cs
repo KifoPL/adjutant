@@ -593,8 +593,7 @@ public static class AdminEndpoints
     /// <summary>
     /// Build a redirect URI. Priority:
     /// 1. ExternalBaseUrl from configuration (handles TLS-terminating proxies like Tailscale)
-    /// 2. X-Forwarded-Proto/Host headers (standard reverse proxy)
-    /// 3. Request scheme/host (direct access)
+    /// 2. Request scheme/host, which a trusted reverse proxy sets (ForwardedHeadersSetup)
     /// </summary>
     internal static string BuildRedirectUri(HttpRequest request, string path, AdjutantConfiguration config)
     {
@@ -603,9 +602,6 @@ public static class AdminEndpoints
             return $"{config.ExternalBaseUrl.TrimEnd('/')}{path}";
         }
 
-        var scheme = request.Headers["X-Forwarded-Proto"].FirstOrDefault() ?? request.Scheme;
-        var host = request.Headers["X-Forwarded-Host"].FirstOrDefault() ?? request.Host.Value;
-
-        return $"{scheme}://{host}{path}";
+        return $"{request.Scheme}://{request.Host.Value}{path}";
     }
 }

@@ -170,6 +170,36 @@ public class IcalMapperTests
     }
 
     [TestMethod]
+    [DataRow("20160101T000000Z", "RRULE:FREQ=MINUTELY;COUNT=2000000", DisplayName = "COUNT expands from the start of the series")]
+    [DataRow("20160101T000000Z", "RRULE:FREQ=DAILY\r\nEXRULE:FREQ=MINUTELY;COUNT=2000000", DisplayName = "EXRULE expands as well")]
+    [DataRow("20260101T000000Z", "RRULE:FREQ=YEARLY;BYDAY=MO,TU,WE,TH,FR,SA,SU;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11;BYMINUTE=0,5,10,15,20,25,30,35,40,45,50,55",
+        DisplayName = "A weekday matches about 52 days of a year")]
+    public void Expand_RejectsRulesThatExpandBeyondTheWindow(string start, string rules)
+    {
+        // The queried day itself has at most a few hundred occurrences of any of these.
+        var calendar = IcalMapper.LoadCalendar(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nBEGIN:VEVENT\r\nUID:flood\r\n" +
+            $"DTSTART:{start}\r\nDURATION:PT1M\r\n{rules}\r\nSUMMARY:Flood\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")!;
+
+        Assert.ThrowsExactly<ProviderOperationException>(() => IcalMapper.Expand(calendar,
+            new DateTime(2026, 10, 3, 0, 0, 0, DateTimeKind.Utc), new DateTime(2026, 10, 4, 0, 0, 0, DateTimeKind.Utc)).ToList());
+    }
+
+    [TestMethod]
+    public void Expand_AllowsAnOrdinaryLongRunningSeriesWithACount()
+    {
+        var calendar = IcalMapper.LoadCalendar(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nBEGIN:VEVENT\r\nUID:standup\r\n" +
+            "DTSTART:20060102T090000Z\r\nDURATION:PT15M\r\nRRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;COUNT=9000\r\n" +
+            "SUMMARY:Standup\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")!;
+
+        // 2026-10-05 is a Monday. The expansion adds a day of slack on both sides.
+        Assert.IsTrue(IcalMapper.Expand(calendar,
+            new DateTime(2026, 10, 5, 0, 0, 0, DateTimeKind.Utc), new DateTime(2026, 10, 6, 0, 0, 0, DateTimeKind.Utc))
+            .Any(e => e.RecurrenceKey == "20261005T090000Z"));
+    }
+
+    [TestMethod]
     [DataRow("ATTENDEE;PARTSTAT=DECLINED:mailto:me@example.com", "ORGANIZER:mailto:boss@example.com", "declined")]
     [DataRow("ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:me@example.com", "ORGANIZER:mailto:boss@example.com", "notResponded")]
     [DataRow("ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:boss@example.com", "ORGANIZER:mailto:me@example.com", "accepted")]

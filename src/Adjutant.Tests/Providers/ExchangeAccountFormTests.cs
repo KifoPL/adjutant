@@ -50,21 +50,6 @@ public class ExchangeAccountFormTests
     }
 
     [TestMethod]
-    public void EditForm_ClearingThePasswordToWhitespace_FailsValidation()
-    {
-        var form = EditAccountFormModel.FromAccountInfo(TestData.CreateAccount(id: "ex", provider: "exchange",
-            providerConfig: new()
-            {
-                ["ewsUrl"] = "https://mail.example.com/EWS/Exchange.asmx", ["username"] = "me", ["password"] = "plain"
-            }), Protector);
-        form.Password = "  ";
-
-        var saved = form.ToAccountInfo(Protector);
-
-        Assert.IsFalse(AccountValidation.ValidateProviderConfig(saved.Provider, saved.ProviderConfig).Item1);
-    }
-
-    [TestMethod]
     public void AddForm_ShowsCalendarAndEmailPermissionsOnly()
     {
         var form = new CreateAccountFormModel { Provider = "exchange" };
@@ -85,11 +70,11 @@ public class ExchangeAccountFormTests
             providerConfig: new()
             {
                 ["ewsUrl"] = "https://mail.example.com/EWS/Exchange.asmx", ["username"] = "DOMAIN\\me", ["password"] = "plain"
-            }), Protector);
+            }));
 
         Assert.AreEqual("https://mail.example.com/EWS/Exchange.asmx", form.EwsUrl);
         Assert.AreEqual("DOMAIN\\me", form.Username);
-        Assert.AreEqual("plain", form.Password);
+        Assert.AreEqual("", form.Password);
 
         form.DisplayName = "Renamed";
         var saved = form.ToAccountInfo(Protector);
@@ -99,18 +84,5 @@ public class ExchangeAccountFormTests
         Assert.AreEqual("plain", Protector.Unprotect(saved.ProviderConfig["password"]));
         StringAssert.StartsWith(saved.ProviderConfig["password"], PasswordProtector.EncryptedPrefix);
         Assert.IsTrue(AccountValidation.ValidateProviderConfig(saved.Provider, saved.ProviderConfig).Item1);
-    }
-
-    [TestMethod]
-    public void EditForm_DecryptsAStoredPasswordForDisplay()
-    {
-        var form = EditAccountFormModel.FromAccountInfo(TestData.CreateAccount(id: "ex", provider: "exchange",
-            providerConfig: new()
-            {
-                ["ewsUrl"] = "https://mail.example.com/EWS/Exchange.asmx", ["username"] = "me",
-                ["password"] = Protector.Protect("secret")
-            }), Protector);
-
-        Assert.AreEqual("secret", form.Password);
     }
 }
