@@ -15,5 +15,3 @@
 - **Cancellation:** a tool call stops when the client cancels it. Sending an email and writing a draft
   finish once they have started.
 - **Bulk tools:** each call has its own limit of 10 parallel operations. Before, all calls shared it.
-- **Google sign-in** from the console keeps the port in the redirect address when `ExternalBaseUrl`
-  isn't set.
