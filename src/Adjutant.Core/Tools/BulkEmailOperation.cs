@@ -54,7 +54,7 @@ internal static class BulkEmailOperation
                     var newEmailId = await apply(providerFactory.GetProvider(account.Provider), item);
                     return new ItemResult(item.EmailId, item.AccountId, true, null, newEmailId);
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (!cancellationToken.IsCancellationRequested) // a cancelled call ends, it has no failed items
                 {
                     logger.LogError(ex, "Failed to {Action}: email {EmailId} in account {AccountId}", action, item.EmailId, item.AccountId);
                     return new ItemResult(item.EmailId, item.AccountId, false, ToolGuard.DescribeItemFailure(action, ex));
