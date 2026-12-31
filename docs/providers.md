@@ -204,7 +204,7 @@ Provider id: `imap` (alias `imap-smtp`).
 | `imapHost`     | yes      | `imap.gmail.com`     | Form pre-fills the default; user can override for any host.                            |
 | `imapPort`     | no       | `993`                |                                                                                        |
 | `smtpHost`     | yes      | `smtp.gmail.com`     |                                                                                        |
-| `smtpPort`     | no       | `587`                | STARTTLS on 587, implicit TLS on 465 — `SecureSocketOptions.Auto` picks per port.      |
+| `smtpPort`     | no       | `587`                | Implicit TLS on 465 (and 993 for IMAP), required STARTTLS on every other port. Never unencrypted. |
 | `username`     | yes      | —                    | Typically the email address.                                                           |
 | `password`     | yes      | —                    | App password / IMAP password. Stored encrypted via ASP.NET DataProtection.             |
 | `inboxFolder`  | no       | `INBOX`              | Default folder for `GetEmailsAsync`.                                                   |

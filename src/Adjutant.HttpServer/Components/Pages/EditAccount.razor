@@ -163,7 +163,7 @@ else if (_model is not null)
             }
             else
             {
-                _model = EditAccountFormModel.FromAccountInfo(account, PasswordProtector);
+                _model = EditAccountFormModel.FromAccountInfo(account);
                 _storedProviderId = account.ProviderId;
                 _adminDisabled = account.AdminDisabled;
                 await LoadMicrosoftAccountsAsync(account);
@@ -211,8 +211,8 @@ else if (_model is not null)
                 .Where(r => r.Enabled || string.Equals(r.Id, account.ProviderId, StringComparison.OrdinalIgnoreCase))
                 .ToList();
             if (_model is not null && account.ProviderId is not null)
-                _model.SelectedProvider = _records.FirstOrDefault(r =>
-                    string.Equals(r.Id, account.ProviderId, StringComparison.OrdinalIgnoreCase));
+                _model.LoadProviderRecord(_records.FirstOrDefault(r =>
+                    string.Equals(r.Id, account.ProviderId, StringComparison.OrdinalIgnoreCase)));
             _needsProviderReview = _model?.SelectedProvider is { } linked && !ProviderFingerprint.IsConfirmed(account, linked);
         }
         catch
@@ -241,6 +241,12 @@ else if (_model is not null)
                 return;
             }
 
+            if (_model.NeedsPasswordForNewServer)
+            {
+                _error = "Enter the password again. The account now connects to another server, and the stored password is not sent there.";
+                return;
+            }
+
             var accountInfo = _model.ToAccountInfo(PasswordProtector);
 
             var keepsRecord = string.Equals(_storedProviderId, accountInfo.ProviderId, StringComparison.OrdinalIgnoreCase);
@@ -260,6 +266,12 @@ else if (_model is not null)
             if (!keepsRecord)
                 _needsProviderReview = false;
             _storedProviderId = accountInfo.ProviderId;
+
+            // Start again from what is stored now: a typed password leaves the browser, and an
+            // empty field on the next save keeps this password, not the one from before.
+            var savedRecord = _model.SelectedProvider;
+            _model = EditAccountFormModel.FromAccountInfo(accountInfo);
+            _model.LoadProviderRecord(savedRecord);
             _success = true;
         }
         catch (InvalidOperationException ex)

@@ -44,6 +44,8 @@ Most providers also require an app-specific password rather than your main accou
 
 A self-hosted server on your own network must be in `Adjutant:Network:AllowedPrivateHosts`. Without it, the connection fails with a message that names the host to add. See [Private Network Hosts](configuration.md#private-network-hosts).
 
+The connection is always encrypted: implicit TLS on ports 993 and 465, STARTTLS on every other port. If the server doesn't offer STARTTLS there, the connection fails and the password is not sent.
+
 ## Configuration via the admin UI
 
 1. Open the admin UI (e.g. `https://<your-host>/admin/ui/accounts/add`).
@@ -115,6 +117,8 @@ See [`security.md`](security.md#password-encryption-at-rest-imap-dav-and-exchang
 ## Troubleshooting
 
 **`AuthenticationException` on connect.** Double-check that 2-Step Verification is enabled on the Google account before generating the app password. Without it, app passwords aren't available and your account password won't work for IMAP.
+
+**"doesn't offer STARTTLS" on connect.** The server has no encryption on that port. Use its TLS port (usually 993 for IMAP and 465 for SMTP), or turn on STARTTLS on the server. If the server normally offers STARTTLS, something on the network may be removing the offer.
 
 **"IMAP folder ... was not found ... and the server has no \Trash folder"** (or `\Sent`). The default folder names (`[Gmail]/Sent Mail`, `[Gmail]/Trash`) are Gmail-specific, and the server doesn't mark its own. Check the table above or your provider's docs and edit the Advanced settings on the account.
 

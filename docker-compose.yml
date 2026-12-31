@@ -24,6 +24,8 @@ services:
       # start and logs it (docker compose logs adjutant). Set it here to control the key
       # from the deployment instead — it is then never written to the data volume.
       # - ADJUTANT_MCP_KEY=${ADJUTANT_MCP_KEY}
+      # Behind a reverse proxy: its address or network, so rate limits count each client separately.
+      # - ADJUTANT_Adjutant__Network__TrustedProxies__0=172.18.0.5
       # Optional: OpenTelemetry endpoint for observability
       # - OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4317
     restart: unless-stopped

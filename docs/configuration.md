@@ -363,7 +363,7 @@ account's effective permissions.
 | Key            | Default              |
 |----------------|----------------------|
 | `imapPort`     | `993`                |
-| `smtpPort`     | `587` (STARTTLS)     |
+| `smtpPort`     | `587` (STARTTLS, required) |
 | `inboxFolder`  | `INBOX`              |
 | `sentFolder`   | `[Gmail]/Sent Mail`  |
 | `trashFolder`  | `[Gmail]/Trash`      |
@@ -1037,7 +1037,8 @@ works. Switching that setting between HTTP and HTTPS renames the cookie and sign
 once.
 
 Sign-in is limited to 10 requests per minute per client address and the MCP endpoint to 240 per
-minute per key. Neither is configurable today. See
+minute per key. Wrong admin tokens and wrong MCP credentials have their own limits per client address.
+None of these is configurable today. Behind a reverse proxy, set the [trusted proxies](#reverse-proxies). See
 [Security](security.md#rate-limiting).
 
 ### Draft Marker
@@ -1062,6 +1063,38 @@ export ADJUTANT_Adjutant__Drafts__MarkerName="Assistant"
 ```
 
 The default is `Adjutant`. An empty value turns the marker off.
+
+### Reverse Proxies
+
+Behind a reverse proxy, the server learns the client address and the HTTPS scheme from the
+`X-Forwarded-For` and `X-Forwarded-Proto` headers, and the host from `X-Forwarded-Host`. It believes them only from a proxy on the same host
+(loopback) or from an address in `Adjutant:Network:TrustedProxies`:
+
+```json
+{
+  "Adjutant": {
+    "Network": {
+      "TrustedProxies": ["172.18.0.5", "10.42.0.0/16"]
+    }
+  }
+}
+```
+
+```bash
+export ADJUTANT_Adjutant__Network__TrustedProxies__0="10.42.0.0/16"
+```
+
+Each entry is an IP address or a CIDR network (write its network address, for example `10.42.0.0/16`).
+Trust only addresses that clients can't connect from directly. In Kubernetes, that is the pod network
+when only a `ClusterIP` service exposes the server. A change needs a restart.
+
+Without the entry, the server still works behind the proxy, but:
+
+- all clients of the proxy share one [rate limit](security.md#rate-limiting)
+- the server sees plain HTTP, so sign-in redirects need `Adjutant:ExternalBaseUrl`
+- MCP OAuth does not work, because it requires HTTPS. API keys do
+
+The server logs one warning when it ignores the header, with the address to add.
 
 ### Private Network Hosts
 

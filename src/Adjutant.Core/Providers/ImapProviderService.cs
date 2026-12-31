@@ -229,6 +229,7 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
     /// too, so TLS still validates the certificate against it. MailKit applies its
     /// <see cref="MailService.Timeout"/> only to connections it opens itself, so the guard gets the
     /// same limit; without it, an address that never answers holds the account's connection gate.
+    /// The connection is always encrypted before this returns, so the caller can send the password.
     /// </summary>
     private async Task ConnectGuardedAsync(MailService client, string host, int port, CancellationToken ct)
     {
@@ -237,7 +238,15 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
             host, port, _configuration.CurrentValue.Network.AllowedPrivateHosts, ct, timeout, _logger);
         try
         {
-            await client.ConnectAsync(socket, host, port, SecureSocketOptions.Auto, ct);
+            await client.ConnectAsync(socket, host, port, TlsModeFor(port), ct);
+        }
+        catch (NotSupportedException ex)
+        {
+            // MailKit's answer when the server (or someone in between) doesn't offer STARTTLS.
+            socket.Dispose();
+            throw new ProviderOperationException(
+                $"The mail server on port {port} doesn't offer STARTTLS, so the password was not sent. " +
+                "Use a port with TLS (993 for IMAP, 465 for SMTP) or turn on STARTTLS on the server.", ex);
         }
         catch
         {
@@ -245,6 +254,13 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
             throw;
         }
     }
+
+    /// <summary>
+    /// TLS from the first byte on the implicit-TLS ports, required STARTTLS on every other port.
+    /// Not <see cref="SecureSocketOptions.Auto"/>: without a STARTTLS offer that goes on in clear text.
+    /// </summary>
+    internal static SecureSocketOptions TlsModeFor(int port) =>
+        port is 993 or 465 ? SecureSocketOptions.SslOnConnect : SecureSocketOptions.StartTls;
 
     private static async Task<IMailFolder> OpenFolderAsync(
         ImapClient client, string folderName, FolderAccess access, CancellationToken ct)

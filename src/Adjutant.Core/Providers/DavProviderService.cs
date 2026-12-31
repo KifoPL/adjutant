@@ -173,6 +173,7 @@ public sealed class DavProviderService : IDavProviderService
         var windowEnd = new DateTimeOffset(end);
         var entry = EntryUri(cfg, DavServiceKind.CalDav);
         var events = new List<CalendarEvent>();
+        var budget = new RecurrenceBudget();
 
         foreach (var cal in targets)
         {
@@ -196,7 +197,7 @@ public sealed class DavProviderService : IDavProviderService
                 if (calendar is null)
                     continue;
 
-                foreach (var expanded in IcalMapper.Expand(calendar, start, end, cancellationToken))
+                foreach (var expanded in IcalMapper.Expand(calendar, start, end, budget, cancellationToken))
                 {
                     var mapped = IcalMapper.ToCalendarEvent(
                         expanded.Event, accountId, cal.Id, DavEventId.Format(item.Href, expanded.RecurrenceKey),

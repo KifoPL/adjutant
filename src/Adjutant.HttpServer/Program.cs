@@ -10,7 +10,6 @@ using Adjutant.HttpServer.Security;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Components.Authorization;
-using Microsoft.AspNetCore.HttpOverrides;
 using OpenTelemetry.Logs;
 using OpenTelemetry.Resources;
 using Scalar.AspNetCore;
@@ -237,20 +236,14 @@ public class Program
 
         var app = builder.Build();
 
-        // Trust forwarded headers from reverse proxies (e.g., Tailscale Ingress)
-        // KnownNetworks/KnownProxies are cleared so cluster-internal proxies are trusted
-        var forwardedHeadersOptions = new ForwardedHeadersOptions
-        {
-            ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
-        };
-        forwardedHeadersOptions.KnownIPNetworks.Clear();
-        forwardedHeadersOptions.KnownProxies.Clear();
-        app.UseForwardedHeaders(forwardedHeadersOptions);
+        // First: the rate limits and the logs below use the client address that this resolves.
+        app.UseTrustedForwardedHeaders();
         app.MapStaticAssets();
 
         // Ahead of authentication so credential-guessing is throttled before it reaches any
         // validation work.
         app.UseRateLimiter();
+        app.UseFailedCredentialLimit();
 
         // OAuth endpoints answer 404 while OAuth isn't offered (no admin sign-in provider, or
         // switched off). Ahead of authentication, because OpenIddict serves its endpoints from there.

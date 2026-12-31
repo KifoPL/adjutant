@@ -51,7 +51,7 @@
             <div class="col-md-6 mb-3">
                 <label class="form-label">Client Secret</label>
                 <InputText class="form-control" type="password" autocomplete="new-password"
-                           placeholder="@(Model.HasStoredSecret ? "Stored. Leave empty to keep it." : "Google Cloud client secret")"
+                           placeholder="@(Model.HasStoredSecret ? StoredPlaceholder : "Google Cloud client secret")"
                            @bind-Value="Model.ClientSecret" />
             </div>
         </div>
@@ -67,8 +67,8 @@
             <div class="col-md-6 mb-3">
                 <label class="form-label">Password</label>
                 <InputText class="form-control" type="password" @bind-Value="Model.Password"
-                           placeholder="App password (encrypted at rest)" />
-                <div class="form-text">For Gmail, use an <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">app password</a>. Stored encrypted via ASP.NET DataProtection.</div>
+                           placeholder="@(Model.HasStoredPassword ? StoredPlaceholder : "App password (encrypted at rest)")" />
+                <div class="form-text">For Gmail, use an <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">app password</a>. Stored encrypted via ASP.NET DataProtection.@(Model.HasStoredPassword ? " Enter it again when you change a host." : "")</div>
             </div>
         </div>
         <div class="row">
@@ -133,7 +133,7 @@
         break;
 
     case var p when ExchangeEwsProviderService.IsExchangeAccountType(p):
-        <ExchangeAccountFields Model="Model" ShowEwsUrl="@(!Model.IsSetByProvider("ewsUrl"))" />
+        <ExchangeAccountFields Model="Model" PasswordPlaceholder="@(Model.HasStoredPassword ? StoredPlaceholder : "")" ShowEwsUrl="@(!Model.IsSetByProvider("ewsUrl"))" />
         break;
 
     case "dav" or "caldav" or "carddav":
@@ -159,7 +159,7 @@
             <div class="col-md-4 mb-3">
                 <label class="form-label">Password</label>
                 <InputText class="form-control" type="password" @bind-Value="Model.Password"
-                           placeholder="@GetDavPasswordPlaceholder(Model.DavPreset)" />
+                           placeholder="@(Model.HasStoredPassword ? StoredPlaceholder : GetDavPasswordPlaceholder(Model.DavPreset))" />
                 <div class="form-text">
                     @((MarkupString)GetDavPasswordHelpHtml(Model.DavPreset))
                 </div>
@@ -330,6 +330,8 @@
 @ChildContent
 
 @code {
+    private const string StoredPlaceholder = "Stored. Leave empty to keep it.";
+
     [Parameter, EditorRequired]
     public AccountFormBase Model { get; set; } = default!;
 

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using Adjutant.Core.Models;
+using Adjutant.Core.Providers.Dav;
 using Adjutant.Core.Services;
 using Adjutant.Core.Utilities;
 using Ical.Net;
@@ -141,11 +142,23 @@ public class IcsProviderService : IIcsProviderService
             }
 
             response.EnsureSuccessStatusCode();
+            try
+            {
+                await response.Content.LoadIntoBufferAsync(MaxFeedBytes, cancellationToken);
+            }
+            catch (HttpRequestException ex) when (ex.HttpRequestError == HttpRequestError.ConfigurationLimitExceeded)
+            {
+                throw new ProviderOperationException(
+                    $"Account '{account.Id}': the ICS feed is larger than {MaxFeedBytes / (1024 * 1024)} MB, which is not supported.", ex);
+            }
             return await response.Content.ReadAsStringAsync(cancellationToken);
         }
 
         throw new ProviderOperationException($"Account '{account.Id}': the ICS feed redirected more than {MaxRedirects} times.");
     }
+
+    /// <summary>The largest feed that is read. It is third-party data that is held in memory.</summary>
+    internal const int MaxFeedBytes = 10 * 1024 * 1024;
 
     /// <summary>The name of the HttpClient for ICS feeds. Its handler does not follow redirects.</summary>
     public const string HttpClientName = "IcsProvider";
@@ -207,6 +220,7 @@ public class IcsProviderService : IIcsProviderService
         var windowEnd = new DateTimeOffset(DateTime.SpecifyKind(end, DateTimeKind.Utc));
 
         var events = new List<CalendarEvent>();
+        var budget = new RecurrenceBudget();
 
         // Process VEVENTs (including recurring event expansion)
         foreach (var evt in calendar.Events)
@@ -219,12 +233,14 @@ public class IcsProviderService : IIcsProviderService
                 // Expand recurring events. Ical.Net 4.3.1 selects occurrences by wall-clock time
                 // in the event's own zone and ignores the bounds' zone, which can be off by up
                 // to 14h, so expand with a day of slack and filter on the UTC instants below.
-                var occurrences = evt.GetOccurrences(
-                    new CalDateTime(start.AddDays(-1), "UTC"),
-                    new CalDateTime(end.AddDays(1), "UTC"));
+                var from = windowStart.UtcDateTime.AddDays(-1);
+                var to = windowEnd.UtcDateTime.AddDays(1);
+                budget.Reserve(evt, from, to);
+                var occurrences = evt.GetOccurrences(new CalDateTime(from, "UTC"), new CalDateTime(to, "UTC"));
 
                 foreach (var occurrence in occurrences)
                 {
+                    budget.CountOccurrence();
                     var mapped = MapToCalendarEvent(evt, accountId, occurrence);
                     if (mapped != null && mapped.Start < windowEnd && mapped.End > windowStart)
                         events.Add(mapped);
