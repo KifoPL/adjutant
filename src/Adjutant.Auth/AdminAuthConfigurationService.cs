@@ -22,7 +22,6 @@ public sealed class AdminAuthConfigurationService : IAdminAuthConfigurationServi
         WriteIndented = true
     };
 
-    private readonly SemaphoreSlim _fileLock = new(1, 1);
     private readonly ILogger<AdminAuthConfigurationService> _logger;
 
     public AdminAuthConfigurationService(ILogger<AdminAuthConfigurationService> logger)
@@ -35,7 +34,7 @@ public sealed class AdminAuthConfigurationService : IAdminAuthConfigurationServi
         var normalized = AdminEmailAllowList.Normalize(email)
             ?? throw new ArgumentException("An email address is required.", nameof(email));
 
-        await _fileLock.WaitAsync(ct);
+        await ConfigFile.Lock.WaitAsync(ct);
         try
         {
             var (root, allowedEmails) = await ReadAsync(ct);
@@ -58,7 +57,7 @@ public sealed class AdminAuthConfigurationService : IAdminAuthConfigurationServi
         }
         finally
         {
-            _fileLock.Release();
+            ConfigFile.Lock.Release();
         }
     }
 
@@ -68,7 +67,7 @@ public sealed class AdminAuthConfigurationService : IAdminAuthConfigurationServi
         if (normalized is null)
             return false;
 
-        await _fileLock.WaitAsync(ct);
+        await ConfigFile.Lock.WaitAsync(ct);
         try
         {
             var (root, allowedEmails) = await ReadAsync(ct);
@@ -89,13 +88,13 @@ public sealed class AdminAuthConfigurationService : IAdminAuthConfigurationServi
         }
         finally
         {
-            _fileLock.Release();
+            ConfigFile.Lock.Release();
         }
     }
 
     public async Task<IReadOnlyList<string>> GetAllowedEmailsAsync(CancellationToken ct = default)
     {
-        await _fileLock.WaitAsync(ct);
+        await ConfigFile.Lock.WaitAsync(ct);
         try
         {
             var (_, allowedEmails) = await ReadAsync(ct);
@@ -107,7 +106,7 @@ public sealed class AdminAuthConfigurationService : IAdminAuthConfigurationServi
         }
         finally
         {
-            _fileLock.Release();
+            ConfigFile.Lock.Release();
         }
     }
 
@@ -122,7 +121,7 @@ public sealed class AdminAuthConfigurationService : IAdminAuthConfigurationServi
         if (string.IsNullOrWhiteSpace(scheme))
             throw new ArgumentException("A scheme name is required.", nameof(scheme));
 
-        await _fileLock.WaitAsync(ct);
+        await ConfigFile.Lock.WaitAsync(ct);
         try
         {
             var (root, _) = await ReadAsync(ct);
@@ -156,13 +155,13 @@ public sealed class AdminAuthConfigurationService : IAdminAuthConfigurationServi
         }
         finally
         {
-            _fileLock.Release();
+            ConfigFile.Lock.Release();
         }
     }
 
     public async Task<bool> RemoveProviderAsync(string scheme, CancellationToken ct = default)
     {
-        await _fileLock.WaitAsync(ct);
+        await ConfigFile.Lock.WaitAsync(ct);
         try
         {
             var (root, _) = await ReadAsync(ct);
@@ -177,13 +176,13 @@ public sealed class AdminAuthConfigurationService : IAdminAuthConfigurationServi
         }
         finally
         {
-            _fileLock.Release();
+            ConfigFile.Lock.Release();
         }
     }
 
     public async Task SetAllowTokenLoginAsync(bool? allow, CancellationToken ct = default)
     {
-        await _fileLock.WaitAsync(ct);
+        await ConfigFile.Lock.WaitAsync(ct);
         try
         {
             var (root, _) = await ReadAsync(ct);
@@ -199,7 +198,7 @@ public sealed class AdminAuthConfigurationService : IAdminAuthConfigurationServi
         }
         finally
         {
-            _fileLock.Release();
+            ConfigFile.Lock.Release();
         }
     }
 
@@ -246,13 +245,6 @@ public sealed class AdminAuthConfigurationService : IAdminAuthConfigurationServi
         return (root, allowedEmails);
     }
 
-    private static async Task WriteAsync(JsonObject root, CancellationToken ct)
-    {
-        var configPath = ConfigurationPaths.GetConfigFilePath();
-        var directory = Path.GetDirectoryName(configPath);
-        if (!string.IsNullOrEmpty(directory))
-            Directory.CreateDirectory(directory);
-
-        await File.WriteAllTextAsync(configPath, root.ToJsonString(WriteOptions), ct);
-    }
+    private static Task WriteAsync(JsonObject root, CancellationToken ct) =>
+        ConfigFile.WriteAsync(ConfigurationPaths.GetConfigFilePath(), root.ToJsonString(WriteOptions), ct);
 }

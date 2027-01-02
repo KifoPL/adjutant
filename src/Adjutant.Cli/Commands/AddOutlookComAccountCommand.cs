@@ -121,7 +121,18 @@ public class AddOutlookComAccountCommand : AsyncCommand<AddOutlookComAccountComm
             AnsiConsole.MarkupLine("[green]✓ Authentication successful![/]");
             AnsiConsole.WriteLine();
 
-            // Load existing configuration
+            var domainList = domains.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .ToList();
+
+            var providerConfig = new Dictionary<string, string>
+            {
+                { "tenantId", tenantId },
+                { "clientId", clientId }
+            };
+
+            var permissions = PermissionPrompt.Prompt("outlook.com", providerConfig);
+
+            // Read the file only now, after the last prompt, so that nothing saved meanwhile is lost
             var jsonString = await File.ReadAllTextAsync(configPath);
             var jsonDoc = JsonDocument.Parse(jsonString);
             var root = jsonDoc.RootElement;
@@ -153,17 +164,6 @@ public class AddOutlookComAccountCommand : AsyncCommand<AddOutlookComAccountComm
             }
 
             // Create new account config
-            var domainList = domains.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .ToList();
-
-            var providerConfig = new Dictionary<string, string>
-            {
-                { "tenantId", tenantId },
-                { "clientId", clientId }
-            };
-
-            var permissions = PermissionPrompt.Prompt("outlook.com", providerConfig);
-
             var newAccount = new Dictionary<string, object>
             {
                 { "id", accountId },
@@ -187,7 +187,7 @@ public class AddOutlookComAccountCommand : AsyncCommand<AddOutlookComAccountComm
                 WriteIndented = true
             };
             var updatedJson = JsonSerializer.Serialize(configDict, options);
-            await File.WriteAllTextAsync(configPath, updatedJson);
+            await ConfigFile.WriteAsync(configPath, updatedJson);
 
             AnsiConsole.MarkupLine($"[green]✓ Configuration updated at {configPath}[/]");
             AnsiConsole.WriteLine();

@@ -20,7 +20,8 @@ public sealed class ListCalendarsTool(
 {
     [McpServerTool, Description("List all calendars from one or all accounts. Returns id, accountId, name, owner, canEdit, and isDefault for each calendar. Use the id and accountId when calling get_calendar_events or create_event to target a specific calendar.")]
     public async Task<string> ListCalendars(
-        [Description("Account ID to list calendars for, or omit for all accounts. Obtain from list_accounts.")] string? accountId = null)
+        [Description("Account ID to list calendars for, or omit for all accounts. Obtain from list_accounts.")] string? accountId = null,
+        CancellationToken cancellationToken = default)
     {
         logger.LogInformation("Listing calendars: accountId={AccountId}", accountId);
 
@@ -61,7 +62,7 @@ public sealed class ListCalendarsTool(
                 try
                 {
                     var provider = providerFactory.GetProvider(account!.Provider);
-                    var calendars = await provider.ListCalendarsAsync(account.Id, CancellationToken.None);
+                    var calendars = await provider.ListCalendarsAsync(account.Id, cancellationToken);
                     return calendars;
                 }
                 catch (Exception ex)

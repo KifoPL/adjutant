@@ -20,7 +20,7 @@ public sealed partial class AccountConfigurationService
 
     public async Task<IReadOnlyList<ProviderDefinition>> GetAllProvidersAsync(CancellationToken ct = default)
     {
-        await _fileLock.WaitAsync(ct);
+        await ConfigFile.Lock.WaitAsync(ct);
         try
         {
             var (root, _) = await ReadConfigAsync(ct);
@@ -28,7 +28,7 @@ public sealed partial class AccountConfigurationService
         }
         finally
         {
-            _fileLock.Release();
+            ConfigFile.Lock.Release();
         }
     }
 
@@ -44,7 +44,7 @@ public sealed partial class AccountConfigurationService
         if (!valid)
             throw new ProviderValidationException(error!);
 
-        await _fileLock.WaitAsync(ct);
+        await ConfigFile.Lock.WaitAsync(ct);
         try
         {
             var (root, _) = await ReadConfigAsync(ct);
@@ -59,14 +59,14 @@ public sealed partial class AccountConfigurationService
         }
         finally
         {
-            _fileLock.Release();
+            ConfigFile.Lock.Release();
         }
     }
 
     public async Task<ProviderUpdateResult> UpdateProviderAsync(
         ProviderDefinition provider, string? confirmForOwner = null, CancellationToken ct = default)
     {
-        await _fileLock.WaitAsync(ct);
+        await ConfigFile.Lock.WaitAsync(ct);
         try
         {
             var (root, accounts) = await ReadConfigAsync(ct);
@@ -103,13 +103,13 @@ public sealed partial class AccountConfigurationService
         }
         finally
         {
-            _fileLock.Release();
+            ConfigFile.Lock.Release();
         }
     }
 
     public async Task<bool> SetProviderEnabledAsync(string providerId, bool enabled, CancellationToken ct = default)
     {
-        await _fileLock.WaitAsync(ct);
+        await ConfigFile.Lock.WaitAsync(ct);
         try
         {
             var (root, _) = await ReadConfigAsync(ct);
@@ -131,13 +131,13 @@ public sealed partial class AccountConfigurationService
         }
         finally
         {
-            _fileLock.Release();
+            ConfigFile.Lock.Release();
         }
     }
 
     public async Task RemoveProviderAsync(string providerId, CancellationToken ct = default)
     {
-        await _fileLock.WaitAsync(ct);
+        await ConfigFile.Lock.WaitAsync(ct);
         try
         {
             var (root, accounts) = await ReadConfigAsync(ct);
@@ -159,13 +159,13 @@ public sealed partial class AccountConfigurationService
         }
         finally
         {
-            _fileLock.Release();
+            ConfigFile.Lock.Release();
         }
     }
 
     public async Task<IReadOnlyList<string>> GetReferencingAccountIdsAsync(string providerId, CancellationToken ct = default)
     {
-        await _fileLock.WaitAsync(ct);
+        await ConfigFile.Lock.WaitAsync(ct);
         try
         {
             var (_, accounts) = await ReadConfigAsync(ct);
@@ -173,13 +173,13 @@ public sealed partial class AccountConfigurationService
         }
         finally
         {
-            _fileLock.Release();
+            ConfigFile.Lock.Release();
         }
     }
 
     public async Task<ProviderMigrationResult> MigrateInlineProvidersAsync(CancellationToken ct = default)
     {
-        await _fileLock.WaitAsync(ct);
+        await ConfigFile.Lock.WaitAsync(ct);
         try
         {
             // A first run has no settings file and no accounts. Do not create the file here:
@@ -266,13 +266,13 @@ public sealed partial class AccountConfigurationService
         }
         finally
         {
-            _fileLock.Release();
+            ConfigFile.Lock.Release();
         }
     }
 
     public async Task<int> ConfirmExistingProviderLinksAsync(CancellationToken ct = default)
     {
-        await _fileLock.WaitAsync(ct);
+        await ConfigFile.Lock.WaitAsync(ct);
         try
         {
             if (!File.Exists(ConfigurationPaths.GetConfigFilePath()))
@@ -312,7 +312,7 @@ public sealed partial class AccountConfigurationService
         }
         finally
         {
-            _fileLock.Release();
+            ConfigFile.Lock.Release();
         }
     }
 
@@ -324,7 +324,7 @@ public sealed partial class AccountConfigurationService
     {
         ArgumentException.ThrowIfNullOrEmpty(expectedFingerprint);
 
-        await _fileLock.WaitAsync(ct);
+        await ConfigFile.Lock.WaitAsync(ct);
         try
         {
             var (root, accounts) = await ReadConfigAsync(ct);
@@ -342,7 +342,7 @@ public sealed partial class AccountConfigurationService
         }
         finally
         {
-            _fileLock.Release();
+            ConfigFile.Lock.Release();
         }
     }
 

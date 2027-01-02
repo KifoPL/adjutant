@@ -32,7 +32,8 @@ public sealed class UpdateEventTool(
         [Description("Set true to make the event all-day (start/end become dates, end exclusive) or false to make it timed. Requires both start and end. Pass true when moving an existing all-day event. Omit to leave it unchanged.")] bool? isAllDay = null,
         [Description("New event description/body (HTML allowed). Replaces the existing description. Pass `none` to clear it; an empty string leaves it unchanged.")] string? body = null,
         [Description("Set or replace the recurrence with an RFC 5545 RRULE such as `FREQ=WEEKLY;BYDAY=MO,WE;COUNT=10`, or pass `none` to make the event a single event again (this removes all its other occurrences). Applies to the whole series even when eventId is an occurrence. Omit to leave the recurrence unchanged.")] string? recurrence = null,
-        [Description("Send the update to the attendees (default true). Set false to change the event without emailing them. Microsoft 365/Outlook.com always send updates.")] bool notifyAttendees = true)
+        [Description("Send the update to the attendees (default true). Set false to change the event without emailing them. Microsoft 365/Outlook.com always send updates.")] bool notifyAttendees = true,
+        CancellationToken cancellationToken = default)
     {
         logger.LogInformation("Updating event: eventId={EventId}, accountId={AccountId}, calendarId={CalendarId}",
             eventId, accountId, calendarId);
@@ -66,7 +67,7 @@ public sealed class UpdateEventTool(
             var provider = providerFactory.GetProvider(account.Provider);
             var updated = await provider.UpdateEventAsync(
                 accountId, calendarId, eventId, subject, start, end, location, attendees, timeZone, isAllDay,
-                body, recurrence, notifyAttendees, CancellationToken.None);
+                body, recurrence, notifyAttendees, cancellationToken);
 
             return JsonSerializer.Serialize(new
             {

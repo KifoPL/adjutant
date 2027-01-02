@@ -5,6 +5,7 @@ using Adjutant.Core.Providers;
 using Adjutant.Core.Security;
 using Adjutant.Core.Services;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.ComponentModel;
 
 namespace Adjutant.Cli.Commands;
@@ -189,7 +190,7 @@ public class RemoveAccountCommand : AsyncCommand<RemoveAccountCommand.Settings>
             // Remove from config and save
             if (owned)
                 ConfigurationPaths.DeleteAccountCredentialFiles(settings.AccountId);
-            await RemoveAccountFromConfigAsync(configPath, root, accounts, accountIndex);
+            await RemoveAccountFromConfigAsync(configPath, settings.AccountId);
 
             AnsiConsole.MarkupLine($"[green]✓ Successfully removed account '{settings.AccountId}'[/]");
             AnsiConsole.WriteLine();
@@ -331,53 +332,20 @@ public class RemoveAccountCommand : AsyncCommand<RemoveAccountCommand.Settings>
         }
     }
 
-    private async Task RemoveAccountFromConfigAsync(
-        string configPath,
-        JsonElement root,
-        List<Dictionary<string, JsonElement>> accounts,
-        int accountIndex)
+    /// <summary>
+    /// Removes the account from the file as it is now, not as it was before the prompts.
+    /// </summary>
+    internal static async Task RemoveAccountFromConfigAsync(string configPath, string accountId)
     {
-        // Remove the account
-        accounts.RemoveAt(accountIndex);
+        var root = JsonNode.Parse(await File.ReadAllTextAsync(configPath));
+        var accounts = root?["Adjutant"]?["Accounts"] as JsonArray;
+        var account = accounts?.OfType<JsonObject>().FirstOrDefault(a =>
+            AccountConfigJson.AsString(JsonSerializer.SerializeToElement(a["Id"] ?? a["id"])) == accountId);
+        if (account is null)
+            return;
 
-        // Rebuild config structure
-        var configDict = JsonSerializer.Deserialize<Dictionary<string, object>>(root.GetRawText())
-            ?? new Dictionary<string, object>();
-
-        Dictionary<string, object> adjutantSection;
-        if (configDict.TryGetValue("Adjutant", out var adjutantObj))
-        {
-            var sectionJson = JsonSerializer.Serialize(adjutantObj);
-            adjutantSection = JsonSerializer.Deserialize<Dictionary<string, object>>(sectionJson)
-                ?? new Dictionary<string, object>();
-        }
-        else
-        {
-            adjutantSection = new Dictionary<string, object>();
-        }
-
-        // Convert accounts back - need to serialize/deserialize to get proper object types
-        var accountsAsObjects = new List<Dictionary<string, object>>();
-        foreach (var acc in accounts)
-        {
-            var accDict = new Dictionary<string, object>();
-            foreach (var kvp in acc)
-            {
-                accDict[kvp.Key] = JsonSerializer.Deserialize<object>(kvp.Value.GetRawText())!;
-            }
-            accountsAsObjects.Add(accDict);
-        }
-
-        adjutantSection["Accounts"] = accountsAsObjects;
-        configDict["Adjutant"] = adjutantSection;
-
-        // Write back to file with formatting
-        var options = new JsonSerializerOptions
-        {
-            WriteIndented = true
-        };
-        var updatedJson = JsonSerializer.Serialize(configDict, options);
-        await File.WriteAllTextAsync(configPath, updatedJson);
+        accounts!.Remove(account);
+        await ConfigFile.WriteAsync(configPath, root!.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
 
         AnsiConsole.MarkupLine($"[dim]Updated configuration: {configPath}[/]");
     }

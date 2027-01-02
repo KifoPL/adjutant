@@ -21,7 +21,8 @@ public sealed class GetContactDetailsTool(
     [McpServerTool, Description("Get full contact details including all fields for a specific contact")]
     public async Task<string> GetContactDetails(
         [Description("Account ID (required)")] string accountId,
-        [Description("Contact ID (required)")] string contactId)
+        [Description("Contact ID (required)")] string contactId,
+        CancellationToken cancellationToken = default)
     {
         logger.LogInformation("Getting contact details: accountId={AccountId}, contactId={ContactId}",
             accountId, contactId);
@@ -34,7 +35,7 @@ public sealed class GetContactDetailsTool(
         try
         {
             var provider = providerFactory.GetProvider(account.Provider);
-            var contact = await provider.GetContactDetailsAsync(accountId, contactId, CancellationToken.None);
+            var contact = await provider.GetContactDetailsAsync(accountId, contactId, cancellationToken);
 
             if (contact == null)
                 throw new McpException($"Contact '{contactId}' not found in account '{accountId}'");

@@ -21,7 +21,8 @@ public sealed class DeleteEventTool(
     public async Task<string> DeleteEvent(
         [Description("Event ID to delete. Must be obtained from get_calendar_events or get_calendar_event_details.")] string eventId,
         [Description("Account ID that owns the event. Always provide this — omitting it routes to the first account, which may not own the event.")] string? accountId = null,
-        [Description("Calendar ID containing the event, or omit for default calendar")] string? calendarId = null)
+        [Description("Calendar ID containing the event, or omit for default calendar")] string? calendarId = null,
+        CancellationToken cancellationToken = default)
     {
         logger.LogInformation("Deleting event: eventId={EventId}, accountId={AccountId}, calendarId={CalendarId}",
             eventId, accountId, calendarId);
@@ -53,7 +54,7 @@ public sealed class DeleteEventTool(
             // Delete event
             var provider = providerFactory.GetProvider(account.Provider);
             await provider.DeleteEventAsync(
-                account.Id, calendarId ?? "primary", eventId, CancellationToken.None);
+                account.Id, calendarId ?? "primary", eventId, cancellationToken);
 
             var result = new
             {
