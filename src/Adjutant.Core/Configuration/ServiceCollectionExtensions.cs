@@ -97,7 +97,11 @@ public static class ServiceCollectionExtensions
         // Attachment store (in-memory; eviction sweeper is registered by the
         // HTTP server only — stdio mode never uploads, so lazy expiry on
         // consume is sufficient there).
-        services.AddOptions<AttachmentStoreOptions>();
+        services.AddOptions<AttachmentStoreOptions>()
+            .Validate(options => options.IsValid(),
+                $"{AttachmentStoreOptions.SectionName} is not valid: MaxBytesPerAttachment and Ttl must be greater than zero, " +
+                "and MaxBytesPerOwner and MaxTotalBytes must be at least MaxBytesPerAttachment.")
+            .ValidateOnStart();
         services.AddSingleton<IAttachmentStore, InMemoryAttachmentStore>();
 
         return services;
