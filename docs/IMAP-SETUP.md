@@ -44,6 +44,8 @@ Most providers also require an app-specific password rather than your main accou
 
 A self-hosted server on your own network must be in `Adjutant:Network:AllowedPrivateHosts`. Without it, the connection fails with a message that names the host to add. See [Private Network Hosts](configuration.md#private-network-hosts).
 
+The connection is always encrypted: implicit TLS on ports 993 and 465, STARTTLS on every other port. If the server doesn't offer STARTTLS there, the connection fails and the password is not sent.
+
 ## Configuration via the admin UI
 
 1. Open the admin UI (e.g. `https://<your-host>/admin/ui/accounts/add`).
@@ -98,7 +100,7 @@ You can paste the password as plaintext if you must — adjutant will read it (n
 - `sentFolder` is where adjutant APPENDs a copy of every message you send via `send_email`. APPEND failure is non-fatal — the message still goes out — but you'll see a warning in logs.
 - `trashFolder` is where `delete_email` moves messages. The provider does **not** EXPUNGE — that matches Gmail and most modern clients, and lets users recover messages from Trash.
 
-If your provider doesn't have a single canonical Sent or Trash folder name, set the values explicitly.
+If the folder named by `sentFolder` or `trashFolder` (or its Gmail default) doesn't exist, adjutant uses the folder that the server marks as SPECIAL-USE `\Sent` or `\Trash`. Most servers mark them, so these settings are only needed when the server doesn't, or when you want another folder.
 
 ## Email IDs
 
@@ -116,9 +118,11 @@ See [`security.md`](security.md#password-encryption-at-rest-imap-and-dav-account
 
 **`AuthenticationException` on connect.** Double-check that 2-Step Verification is enabled on the Google account before generating the app password. Without it, app passwords aren't available and your account password won't work for IMAP.
 
-**`AppendAsync` fails with "folder not found"** for the Sent or Trash folder. The default folder names (`[Gmail]/Sent Mail`, `[Gmail]/Trash`) are Gmail-specific. Check the table above or your provider's docs and edit the Advanced settings on the account.
+**"doesn't offer STARTTLS" on connect.** The server has no encryption on that port. Use its TLS port (usually 993 for IMAP and 465 for SMTP), or turn on STARTTLS on the server. If the server normally offers STARTTLS, something on the network may be removing the offer.
 
-**Sent messages don't appear in the user's Sent box.** Either the `sentFolder` is wrong (most likely), or the message went out but the APPEND silently failed — check the server log for a warning starting with `Failed to APPEND sent message`.
+**"IMAP folder ... was not found ... and the server has no \Trash folder"** (or `\Sent`). The default folder names (`[Gmail]/Sent Mail`, `[Gmail]/Trash`) are Gmail-specific, and the server doesn't mark its own. Check the table above or your provider's docs and edit the Advanced settings on the account.
+
+**Sent messages don't appear in the user's Sent box.** Either the server doesn't mark its Sent folder and `sentFolder` is wrong (most likely), or the message went out but the APPEND silently failed — check the server log for a warning starting with `Failed to APPEND sent message`.
 
 **`UIDVALIDITY mismatch` warning**, message returns `null`. The folder was recreated since the ID was issued; re-list the folder to get current IDs.
 

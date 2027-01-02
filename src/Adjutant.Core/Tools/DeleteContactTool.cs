@@ -21,7 +21,8 @@ public sealed class DeleteContactTool(
     [McpServerTool, Description("Delete a contact from a specific account")]
     public async Task<string> DeleteContact(
         [Description("Account ID (required)")] string accountId,
-        [Description("Contact ID (required)")] string contactId)
+        [Description("Contact ID (required)")] string contactId,
+        CancellationToken cancellationToken = default)
     {
         logger.LogInformation("Deleting contact: accountId={AccountId}, contactId={ContactId}",
             accountId, contactId);
@@ -34,7 +35,7 @@ public sealed class DeleteContactTool(
         try
         {
             var provider = providerFactory.GetProvider(account.Provider);
-            await provider.DeleteContactAsync(accountId, contactId, CancellationToken.None);
+            await provider.DeleteContactAsync(accountId, contactId, cancellationToken);
 
             var result = new
             {

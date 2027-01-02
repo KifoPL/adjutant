@@ -161,7 +161,7 @@ Search emails by sender/subject/criteria for specific account or all accounts.
 - `query`: Search query string
 - `count` (default: 20): Max results
 - `fromDate` (optional): Start date for search range
-- `toDate` (optional): End date for search range
+- `toDate` (optional): End date for search range, included. A date without a time covers that whole day
 - `flaggedOnly` (default: false): Only return flagged emails (starred on Gmail)
 - `pinnedOnly` (default: false): Only return emails pinned in Outlook (see [`pin_email`](#pin_email))
 
@@ -509,7 +509,7 @@ the server setting `Adjutant:Drafts:MarkerName` (default `Adjutant`; environment
 `send_draft` removes it before sending where the provider would keep it on the sent copy.
 
 Limits: Exchange (EWS) drafts don't take attachments. IMAP accounts need a SPECIAL-USE `\Drafts`
-folder or the `draftsFolder` setting in `providerConfig`.
+folder, one top-level folder named `Drafts`, or the `draftsFolder` setting in `providerConfig`.
 
 ### Attachment uploads (HTTP mode)
 
@@ -532,7 +532,8 @@ part and returns:
 Pass the returned `attachmentId` in a subsequent `send_email` call. Entries
 are **single-use** (the server consumes the bytes on send) and expire **15
 minutes** after upload. Per-upload limit: **10 MB**. Server-wide cap on the
-live attachment store: **100 MB**.
+live attachment store: **100 MB**. These are defaults; see
+[Attachment Limits](configuration.md#attachment-limits) to change them.
 
 Storage is in-process memory only — no disk, no PVC. Pod restart drops any
 unsent uploads; the agent should re-upload on retry.
@@ -860,7 +861,8 @@ Get contacts from specific account or all accounts.
 ```
 
 #### `search_contacts`
-Search contacts by name, email, company, or other criteria.
+Search contacts by name, email, company, or other criteria. Microsoft accounts match the start of a
+name or company, and an email address only in full.
 
 **Parameters**:
 - `accountId` (optional): Specific account ID, or omit for all accounts

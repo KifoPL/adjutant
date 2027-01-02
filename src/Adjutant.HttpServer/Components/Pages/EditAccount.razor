@@ -127,7 +127,7 @@ else if (_model is not null)
                     <div class="col-md-6 mb-3">
                         <label class="form-label">Client Secret</label>
                         <InputText class="form-control" type="password" autocomplete="new-password"
-                                   placeholder="@(_model.HasStoredSecret ? "Stored. Leave empty to keep it." : "")"
+                                   placeholder="@(_model.HasStoredSecret ? StoredPlaceholder : "")"
                                    @bind-Value="_model.ClientSecret" />
                     </div>
                 </div>
@@ -245,8 +245,9 @@ else if (_model is not null)
                     </div>
                     <div class="col-md-6 mb-3">
                         <label class="form-label">Password</label>
-                        <InputText class="form-control" type="password" @bind-Value="_model.Password" />
-                        <div class="form-text">Stored encrypted via ASP.NET DataProtection.</div>
+                        <InputText class="form-control" type="password" @bind-Value="_model.Password"
+                                   placeholder="@(_model.HasStoredPassword ? StoredPlaceholder : "")" />
+                        <div class="form-text">Stored encrypted via ASP.NET DataProtection. Enter it again when you change a host.</div>
                     </div>
                 </div>
                 <div class="row">
@@ -301,7 +302,7 @@ else if (_model is not null)
                         <div class="col-md-4 mb-3">
                             <label class="form-label">Drafts</label>
                             <InputText class="form-control" @bind-Value="_model.DraftsFolder" />
-                            <div class="form-text">Where draft tools save drafts. Leave empty to use the server's \Drafts folder.</div>
+                            <div class="form-text">Where draft tools save drafts. Leave empty to use the server's \Drafts folder, or the folder named Drafts.</div>
                         </div>
                     </div>
                 </details>
@@ -330,7 +331,7 @@ else if (_model is not null)
                     <div class="col-md-4 mb-3">
                         <label class="form-label">Password</label>
                         <InputText class="form-control" type="password" @bind-Value="_model.Password"
-                                   placeholder="@GetDavPasswordPlaceholder(_model.DavPreset)" />
+                                   placeholder="@(_model.HasStoredPassword ? StoredPlaceholder : GetDavPasswordPlaceholder(_model.DavPreset))" />
                         <div class="form-text">
                             @((MarkupString)GetDavPasswordHelpHtml(_model.DavPreset))
                         </div>
@@ -369,7 +370,7 @@ else if (_model is not null)
                 break;
 
             case var p when Adjutant.Core.Providers.ExchangeEwsProviderService.IsExchangeAccountType(p):
-                <ExchangeAccountFields Model="_model" ShowEwsUrl="@(!_model.IsSetByProvider("ewsUrl"))" />
+                <ExchangeAccountFields Model="_model" PasswordPlaceholder="@(_model.HasStoredPassword ? StoredPlaceholder : "")" ShowEwsUrl="@(!_model.IsSetByProvider("ewsUrl"))" />
                 break;
         }
 
@@ -434,6 +435,8 @@ else if (_model is not null)
     [Parameter]
     public string? AccountId { get; set; }
 
+    private const string StoredPlaceholder = "Stored. Leave empty to keep it.";
+
     private EditAccountFormModel? _model;
     private bool _loading = true;
     private string? _loadError;
@@ -473,7 +476,7 @@ else if (_model is not null)
             }
             else
             {
-                _model = EditAccountFormModel.FromAccountInfo(account, PasswordProtector);
+                _model = EditAccountFormModel.FromAccountInfo(account);
                 _storedProviderId = account.ProviderId;
                 _adminDisabled = account.AdminDisabled;
                 await LoadMicrosoftAccountsAsync(account);
@@ -521,8 +524,8 @@ else if (_model is not null)
                 .Where(r => r.Enabled || string.Equals(r.Id, account.ProviderId, StringComparison.OrdinalIgnoreCase))
                 .ToList();
             if (_model is not null && account.ProviderId is not null)
-                _model.SelectedProvider = _records.FirstOrDefault(r =>
-                    string.Equals(r.Id, account.ProviderId, StringComparison.OrdinalIgnoreCase));
+                _model.LoadProviderRecord(_records.FirstOrDefault(r =>
+                    string.Equals(r.Id, account.ProviderId, StringComparison.OrdinalIgnoreCase)));
             _needsProviderReview = _model?.SelectedProvider is { } linked && !ProviderFingerprint.IsConfirmed(account, linked);
         }
         catch
@@ -551,6 +554,12 @@ else if (_model is not null)
                 return;
             }
 
+            if (_model.NeedsPasswordForNewServer)
+            {
+                _error = "Enter the password again. The account now connects to another server, and the stored password is not sent there.";
+                return;
+            }
+
             var accountInfo = _model.ToAccountInfo(PasswordProtector);
 
             var keepsRecord = string.Equals(_storedProviderId, accountInfo.ProviderId, StringComparison.OrdinalIgnoreCase);
@@ -570,6 +579,12 @@ else if (_model is not null)
             if (!keepsRecord)
                 _needsProviderReview = false;
             _storedProviderId = accountInfo.ProviderId;
+
+            // Start again from what is stored now: a typed password leaves the browser, and an
+            // empty field on the next save keeps this password, not the one from before.
+            var savedRecord = _model.SelectedProvider;
+            _model = EditAccountFormModel.FromAccountInfo(accountInfo);
+            _model.LoadProviderRecord(savedRecord);
             _success = true;
         }
         catch (InvalidOperationException ex)

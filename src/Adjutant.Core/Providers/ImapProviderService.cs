@@ -229,6 +229,7 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
     /// too, so TLS still validates the certificate against it. MailKit applies its
     /// <see cref="MailService.Timeout"/> only to connections it opens itself, so the guard gets the
     /// same limit; without it, an address that never answers holds the account's connection gate.
+    /// The connection is always encrypted before this returns, so the caller can send the password.
     /// </summary>
     private async Task ConnectGuardedAsync(MailService client, string host, int port, CancellationToken ct)
     {
@@ -237,7 +238,15 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
             host, port, _configuration.CurrentValue.Network.AllowedPrivateHosts, ct, timeout, _logger);
         try
         {
-            await client.ConnectAsync(socket, host, port, SecureSocketOptions.Auto, ct);
+            await client.ConnectAsync(socket, host, port, TlsModeFor(port), ct);
+        }
+        catch (NotSupportedException ex)
+        {
+            // MailKit's answer when the server (or someone in between) doesn't offer STARTTLS.
+            socket.Dispose();
+            throw new ProviderOperationException(
+                $"The mail server on port {port} doesn't offer STARTTLS, so the password was not sent. " +
+                "Use a port with TLS (993 for IMAP, 465 for SMTP) or turn on STARTTLS on the server.", ex);
         }
         catch
         {
@@ -245,6 +254,13 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
             throw;
         }
     }
+
+    /// <summary>
+    /// TLS from the first byte on the implicit-TLS ports, required STARTTLS on every other port.
+    /// Not <see cref="SecureSocketOptions.Auto"/>: without a STARTTLS offer that goes on in clear text.
+    /// </summary>
+    internal static SecureSocketOptions TlsModeFor(int port) =>
+        port is 993 or 465 ? SecureSocketOptions.SslOnConnect : SecureSocketOptions.StartTls;
 
     private static async Task<IMailFolder> OpenFolderAsync(
         ImapClient client, string folderName, FolderAccess access, CancellationToken ct)
@@ -450,6 +466,27 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
             _ => SearchQuery.All
         };
 
+    /// <summary>
+    /// The IMAP query for a search. IMAP compares whole days, and BEFORE leaves out the day it
+    /// names, so it gets the day after <paramref name="toDate"/>.
+    /// </summary>
+    internal static SearchQuery BuildSearchQuery(string query, bool flaggedOnly, DateTime? fromDate, DateTime? toDate)
+    {
+        SearchQuery search = string.IsNullOrWhiteSpace(query)
+            ? SearchQuery.All
+            : SearchQuery.SubjectContains(query)
+                .Or(SearchQuery.BodyContains(query))
+                .Or(SearchQuery.FromContains(query));
+
+        if (fromDate.HasValue)
+            search = search.And(SearchQuery.DeliveredAfter(fromDate.Value));
+        if (toDate.HasValue)
+            search = search.And(SearchQuery.DeliveredBefore(toDate.Value.Date.AddDays(1)));
+        if (flaggedOnly)
+            search = search.And(SearchQuery.Flagged);
+        return search;
+    }
+
     public async Task<IEnumerable<EmailMessage>> GetEmailsAsync(
         string accountId, int count = 20, bool unreadOnly = false, string? folder = null,
         bool flaggedOnly = false, bool pinnedOnly = false, CancellationToken cancellationToken = default)
@@ -488,20 +525,7 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
         {
             var (folder, folderName) = await OpenListFolderAsync(client, cfg, requestedFolder, cancellationToken);
 
-            SearchQuery search = string.IsNullOrWhiteSpace(query)
-                ? SearchQuery.All
-                : SearchQuery.SubjectContains(query)
-                    .Or(SearchQuery.BodyContains(query))
-                    .Or(SearchQuery.FromContains(query));
-
-            if (fromDate.HasValue)
-                search = search.And(SearchQuery.DeliveredAfter(fromDate.Value));
-            if (toDate.HasValue)
-                search = search.And(SearchQuery.DeliveredBefore(toDate.Value));
-            if (flaggedOnly)
-                search = search.And(SearchQuery.Flagged);
-
-            var uids = (await folder.SearchAsync(search, cancellationToken))
+            var uids = (await folder.SearchAsync(BuildSearchQuery(query, flaggedOnly, fromDate, toDate), cancellationToken))
                 .OrderByDescending(u => u.Id)
                 .Take(count)
                 .ToList();
@@ -678,12 +702,7 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
 
         try
         {
-            await WithImapAsync(cfg, async imap =>
-            {
-                var sent = await imap.GetFolderAsync(cfg.SentFolder, cancellationToken);
-                await sent.OpenAsync(FolderAccess.ReadWrite, cancellationToken);
-                await sent.AppendAsync(message, MessageFlags.Seen, DateTimeOffset.Now, cancellationToken);
-            }, cancellationToken);
+            await FileSentCopyAsync(cfg, message, cancellationToken);
         }
         catch (Exception ex)
         {
@@ -692,6 +711,14 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
                 cfg.SentFolder, cfg.AccountId);
         }
     }
+
+    internal Task FileSentCopyAsync(ImapAccountConfig cfg, MimeMessage message, CancellationToken cancellationToken) =>
+        WithImapAsync(cfg, async imap =>
+        {
+            var sent = await ResolveFolderAsync(imap, cfg, "sentitems", cancellationToken);
+            await sent.OpenAsync(FolderAccess.ReadWrite, cancellationToken);
+            await sent.AppendAsync(message, MessageFlags.Seen, DateTimeOffset.Now, cancellationToken);
+        }, cancellationToken);
 
     // ── Drafts ───────────────────────────────────────────────────────
 
@@ -725,8 +752,8 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
 
     /// <summary>
     /// The account's Drafts folder: the configured <c>draftsFolder</c>, else the server's
-    /// SPECIAL-USE \Drafts folder. Never a guess by name: a draft saved to the wrong folder is
-    /// one the person never sees.
+    /// SPECIAL-USE \Drafts folder, else the only top-level folder named "Drafts". Anything less
+    /// clear is an error: a draft saved to the wrong folder is one the person never sees.
     /// </summary>
     private static async Task<IMailFolder> ResolveDraftsFolderAsync(
         ImapClient client, ImapAccountConfig cfg, CancellationToken ct)
@@ -745,9 +772,29 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
         }
 
         return GetSpecialFolder(client, SpecialFolder.Drafts)
+            ?? await FindTopLevelFolderAsync(client, "Drafts", ct)
             ?? throw new ProviderOperationException(
-                $"IMAP account '{cfg.AccountId}' has no known Drafts folder: the server advertises no SPECIAL-USE \\Drafts folder. " +
+                $"IMAP account '{cfg.AccountId}' has no known Drafts folder: the server advertises no SPECIAL-USE \\Drafts folder " +
+                "and doesn't have exactly one top-level folder named 'Drafts'. " +
                 "Set 'draftsFolder' in the account's providerConfig to the name of its Drafts folder.");
+    }
+
+    /// <summary>
+    /// The one folder with this name, in any letter case, at the top of the mailbox (under INBOX
+    /// on servers that keep all folders there). Null when there is none or more than one.
+    /// </summary>
+    private static async Task<IMailFolder?> FindTopLevelFolderAsync(
+        ImapClient client, string name, CancellationToken ct)
+    {
+        if (client.PersonalNamespaces.Count == 0)
+            return null;
+
+        var root = client.GetFolder(client.PersonalNamespaces[0]);
+        var matches = (await root.GetSubfoldersAsync(false, ct))
+            .Where(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)
+                && (f.Attributes & (FolderAttributes.NoSelect | FolderAttributes.NonExistent)) == 0)
+            .ToList();
+        return matches.Count == 1 ? matches[0] : null;
     }
 
     /// <summary>Appends a draft to the open Drafts folder and returns its email id.</summary>
@@ -929,7 +976,7 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
             var folder = await OpenFolderAsync(client, folderName, FolderAccess.ReadWrite, cancellationToken);
             EnsureUidValidity(folder, uidValidity, accountId, folderName);
 
-            var trash = await client.GetFolderAsync(cfg.TrashFolder, cancellationToken);
+            var trash = await ResolveFolderAsync(client, cfg, "trash", cancellationToken);
             await folder.MoveToAsync(new[] { new UniqueId(uid) }, trash, cancellationToken);
         }, cancellationToken);
     }
@@ -1015,7 +1062,8 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
 
     /// <summary>
     /// Maps a destination alias to the folder name configured for the account, or
-    /// <c>null</c> when the account has no setting for it (archive, drafts).
+    /// <c>null</c> when the account has no setting for it (archive) or the setting has its own
+    /// lookup (drafts, see <see cref="ResolveDraftsFolderAsync"/>).
     /// </summary>
     internal static string? ResolveConfiguredFolder(WellKnownMailFolder folder, ImapAccountConfig cfg) =>
         folder switch
@@ -1038,6 +1086,10 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
         if (!MailFolderAliases.TryParse(destination, out var wellKnown))
             return await client.GetFolderAsync(destination, ct);
 
+        // The same folder that the draft tools write to.
+        if (wellKnown == WellKnownMailFolder.Drafts)
+            return await ResolveDraftsFolderAsync(client, cfg, ct);
+
         var configured = ResolveConfiguredFolder(wellKnown, cfg);
         if (configured is not null)
         {
@@ -1049,23 +1101,20 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
             {
                 return await client.GetFolderAsync(configured, ct);
             }
-            catch (FolderNotFoundException) when (wellKnown == WellKnownMailFolder.Spam)
+            catch (FolderNotFoundException ex) when (SpecialUseFor(wellKnown) is not null)
             {
-                // The junk folder default is Gmail's; other hosts usually advertise \Junk.
-                return GetSpecialFolder(client, SpecialFolder.Junk)
+                // The defaults are Gmail's names; other hosts usually mark these folders instead.
+                var (mark, setting) = SpecialUseFor(wellKnown)!.Value;
+                return GetSpecialFolder(client, mark)
                     ?? throw new ProviderOperationException(
                         $"IMAP folder '{configured}' for '{destination}' was not found on account " +
-                        $"'{cfg.AccountId}', and the server has no \\Junk folder. Set 'junkFolder' in the account's providerConfig.");
+                        $"'{cfg.AccountId}', and the server has no \\{mark} folder. Set '{setting}' in the account's providerConfig.", ex);
             }
         }
 
-        var special = wellKnown switch
-        {
-            WellKnownMailFolder.Archive =>
-                GetSpecialFolder(client, SpecialFolder.Archive) ?? GetSpecialFolder(client, SpecialFolder.All),
-            WellKnownMailFolder.Drafts => GetSpecialFolder(client, SpecialFolder.Drafts),
-            _ => null
-        };
+        var special = wellKnown == WellKnownMailFolder.Archive
+            ? GetSpecialFolder(client, SpecialFolder.Archive) ?? GetSpecialFolder(client, SpecialFolder.All)
+            : null;
         if (special is not null)
             return special;
 
@@ -1082,6 +1131,16 @@ public class ImapProviderService : IImapProviderService, IAsyncDisposable, IDisp
                 "Pass the literal folder name instead.", ex);
         }
     }
+
+    /// <summary>The server's mark for a folder whose configured name may not exist, and the setting that names it.</summary>
+    private static (SpecialFolder Mark, string Setting)? SpecialUseFor(WellKnownMailFolder folder) =>
+        folder switch
+        {
+            WellKnownMailFolder.Sent => (SpecialFolder.Sent, "sentFolder"),
+            WellKnownMailFolder.Trash => (SpecialFolder.Trash, "trashFolder"),
+            WellKnownMailFolder.Spam => (SpecialFolder.Junk, "junkFolder"),
+            _ => null
+        };
 
     private static IMailFolder? GetSpecialFolder(ImapClient client, SpecialFolder folder)
     {

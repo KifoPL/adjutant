@@ -21,7 +21,8 @@ public sealed class GetUnsubscribeInfoTool(
     [McpServerTool, Description("Check if an email supports list unsubscribe (RFC 2369/8058). Returns available unsubscribe methods.")]
     public async Task<string> GetUnsubscribeInfo(
         [Description("Account ID that owns the email. Obtain from the accountId field returned by get_emails or search_emails.")] string accountId,
-        [Description("Email message ID. Obtain from the id field returned by get_emails or search_emails.")] string emailId)
+        [Description("Email message ID. Obtain from the id field returned by get_emails or search_emails.")] string emailId,
+        CancellationToken cancellationToken = default)
     {
         logger.LogInformation("Getting unsubscribe info: accountId={AccountId}, emailId={EmailId}",
             accountId, emailId);
@@ -34,7 +35,7 @@ public sealed class GetUnsubscribeInfoTool(
         try
         {
             var provider = providerFactory.GetProvider(account.Provider);
-            var email = await provider.GetEmailDetailsAsync(accountId, emailId, CancellationToken.None);
+            var email = await provider.GetEmailDetailsAsync(accountId, emailId, cancellationToken);
 
             if (email == null)
                 throw new McpException($"Email '{emailId}' not found in account '{accountId}'");

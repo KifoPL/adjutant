@@ -179,11 +179,20 @@ public class GoogleProviderService : IGoogleProviderService
         };
 
     /// <summary>
-    /// Adds the star filter to a search. The parentheses keep an OR in the caller's query from
-    /// taking <c>is:starred</c> as one of its alternatives.
+    /// Adds the star and date filters to a search. The parentheses keep an OR in the caller's
+    /// query from taking <c>is:starred</c> as one of its alternatives. Gmail's <c>before:</c>
+    /// leaves out the day it names, so it gets the day after <paramref name="toDate"/>.
     /// </summary>
-    internal static string BuildSearchQuery(string query, bool flaggedOnly) =>
-        flaggedOnly ? $"({query}) is:starred" : query;
+    internal static string BuildSearchQuery(
+        string query, bool flaggedOnly, DateTime? fromDate = null, DateTime? toDate = null)
+    {
+        var search = flaggedOnly ? $"({query}) is:starred" : query;
+        if (fromDate.HasValue)
+            search += $" after:{fromDate.Value:yyyy/MM/dd}";
+        if (toDate.HasValue)
+            search += $" before:{toDate.Value.AddDays(1):yyyy/MM/dd}";
+        return search;
+    }
 
     /// <summary>The label change that stars or unstars a message.</summary>
     internal static ModifyMessageRequest BuildFlagRequest(bool isFlagged) =>
@@ -259,15 +268,7 @@ public class GoogleProviderService : IGoogleProviderService
             var service = CreateGmailService(credential);
             
             // Build Gmail search query
-            var searchQuery = BuildSearchQuery(query, flaggedOnly);
-            if (fromDate.HasValue)
-            {
-                searchQuery += $" after:{fromDate.Value:yyyy/MM/dd}";
-            }
-            if (toDate.HasValue)
-            {
-                searchQuery += $" before:{toDate.Value:yyyy/MM/dd}";
-            }
+            var searchQuery = BuildSearchQuery(query, flaggedOnly, fromDate, toDate);
 
             var request = service.Users.Messages.List("me");
             request.MaxResults = count;
@@ -1598,33 +1599,22 @@ public class GoogleProviderService : IGoogleProviderService
 
             var resourceName = contactId.StartsWith("people/") ? contactId : $"people/{contactId}";
 
-            // Fetch current contact to get etag if not provided
-            if (string.IsNullOrEmpty(etag))
-            {
-                var getRequest = service.People.Get(resourceName);
-                getRequest.PersonFields = PersonFields;
-                var current = await getRequest.ExecuteAsync(cancellationToken);
-                etag = current.ETag;
-            }
+            // An update replaces a whole field, so the parts that weren't given come from the
+            // current contact. The caller's etag still decides whether the contact has changed.
+            var getRequest = service.People.Get(resourceName);
+            getRequest.PersonFields = PersonFields;
+            var current = await getRequest.ExecuteAsync(cancellationToken);
 
             var person = new Person
             {
-                ETag = etag
+                ETag = string.IsNullOrEmpty(etag) ? current.ETag : etag
             };
 
             var updateFields = new List<string>();
 
             if (!string.IsNullOrEmpty(displayName) || !string.IsNullOrEmpty(givenName) || !string.IsNullOrEmpty(surname))
             {
-                person.Names = new List<Name>
-                {
-                    new Name
-                    {
-                        DisplayName = displayName ?? string.Empty,
-                        GivenName = givenName ?? string.Empty,
-                        FamilyName = surname ?? string.Empty
-                    }
-                };
+                person.Names = [MergeName(current, displayName, givenName, surname)];
                 updateFields.Add("names");
             }
 
@@ -1648,14 +1638,7 @@ public class GoogleProviderService : IGoogleProviderService
 
             if (!string.IsNullOrEmpty(jobTitle) || !string.IsNullOrEmpty(companyName))
             {
-                person.Organizations = new List<Organization>
-                {
-                    new Organization
-                    {
-                        Title = jobTitle,
-                        Name = companyName
-                    }
-                };
+                person.Organizations = MergeOrganizations(current, jobTitle, companyName);
                 updateFields.Add("organizations");
             }
 
@@ -1686,6 +1669,43 @@ public class GoogleProviderService : IGoogleProviderService
             throw;
         }
     }
+
+    /// <summary>
+    /// The contact's name with the given parts replaced. Google takes <c>displayName</c> as output
+    /// only, so a display name on its own is sent as the free-form name, which replaces all parts.
+    /// </summary>
+    internal static Name MergeName(Person current, string? displayName, string? givenName, string? surname)
+    {
+        if (string.IsNullOrEmpty(givenName) && string.IsNullOrEmpty(surname))
+            return new Name { UnstructuredName = displayName };
+
+        var name = current.Names?.FirstOrDefault(n => IsContactData(n.Metadata)) ?? new Name();
+        // Both are the old name in one piece, which would contradict the new parts.
+        name.UnstructuredName = null;
+        name.DisplayName = null;
+        if (!string.IsNullOrEmpty(givenName))
+            name.GivenName = givenName;
+        if (!string.IsNullOrEmpty(surname))
+            name.FamilyName = surname;
+        return name;
+    }
+
+    /// <summary>The contact's organizations, with the given parts of the first one replaced.</summary>
+    internal static List<Organization> MergeOrganizations(Person current, string? jobTitle, string? companyName)
+    {
+        var organizations = current.Organizations?.Where(o => IsContactData(o.Metadata)).ToList() ?? [];
+        if (organizations.Count == 0)
+            organizations.Add(new Organization());
+        if (!string.IsNullOrEmpty(jobTitle))
+            organizations[0].Title = jobTitle;
+        if (!string.IsNullOrEmpty(companyName))
+            organizations[0].Name = companyName;
+        return organizations;
+    }
+
+    /// <summary>Whether a field belongs to the contact itself and not to the person's linked Google profile.</summary>
+    private static bool IsContactData(FieldMetadata? metadata) =>
+        metadata?.Source?.Type is null or "CONTACT";
 
     public async Task DeleteContactAsync(
         string accountId,

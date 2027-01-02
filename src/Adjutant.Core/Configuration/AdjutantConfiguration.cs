@@ -44,7 +44,7 @@ public class AdjutantConfiguration
     public McpEndpointConfiguration Mcp { get; set; } = new();
 
     /// <summary>
-    /// Settings for the outbound connections to account servers.
+    /// Settings for the connections to account servers and from reverse proxies.
     /// </summary>
     public NetworkConfiguration Network { get; set; } = new();
 
@@ -106,7 +106,7 @@ public class DraftsConfiguration
 }
 
 /// <summary>
-/// Settings for the outbound connections to account servers.
+/// Settings for the connections to account servers and from reverse proxies.
 /// </summary>
 public class NetworkConfiguration
 {
@@ -118,6 +118,13 @@ public class NetworkConfiguration
     /// environment-variable form is ADJUTANT_Adjutant__Network__AllowedPrivateHosts__0.
     /// </summary>
     public List<string> AllowedPrivateHosts { get; set; } = [];
+
+    /// <summary>
+    /// Reverse proxies whose X-Forwarded-For, -Proto and -Host headers the HTTP server
+    /// believes: IP addresses or CIDR networks. A proxy on the same host (loopback) always counts.
+    /// Read at startup. The environment-variable form is ADJUTANT_Adjutant__Network__TrustedProxies__0.
+    /// </summary>
+    public List<string> TrustedProxies { get; set; } = [];
 }
 
 /// <summary>

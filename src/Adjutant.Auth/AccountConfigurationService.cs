@@ -12,7 +12,7 @@ namespace Adjutant.Auth;
 /// <summary>
 /// Reads and writes account configuration directly to/from the appsettings.json file
 /// using System.Text.Json.Nodes for mutable DOM manipulation.
-/// Thread-safe via SemaphoreSlim for in-process concurrency. Provider records
+/// Every change holds <see cref="ConfigFile.Lock"/>, which other writers of the file share. Provider records
 /// (<c>Adjutant:Providers</c>) live in the same file and use the same lock; see
 /// AccountConfigurationService.Providers.cs.
 /// </summary>
@@ -23,7 +23,6 @@ public sealed partial class AccountConfigurationService : IAccountConfigurationS
         WriteIndented = true
     };
 
-    private readonly SemaphoreSlim _fileLock = new(1, 1);
     private readonly ILogger<AccountConfigurationService> _logger;
     private readonly IM365AuthenticationService? _m365Auth;
     private readonly IReadOnlyList<IPendingSignInCanceller> _pendingSignIns;
@@ -54,7 +53,7 @@ public sealed partial class AccountConfigurationService : IAccountConfigurationS
 
     public async Task<IReadOnlyList<AccountInfo>> GetAllAccountsFromConfigAsync(CancellationToken ct = default)
     {
-        await _fileLock.WaitAsync(ct);
+        await ConfigFile.Lock.WaitAsync(ct);
         try
         {
             var (_, accountsArray) = await ReadConfigAsync(ct);
@@ -62,7 +61,7 @@ public sealed partial class AccountConfigurationService : IAccountConfigurationS
         }
         finally
         {
-            _fileLock.Release();
+            ConfigFile.Lock.Release();
         }
     }
 
@@ -74,7 +73,7 @@ public sealed partial class AccountConfigurationService : IAccountConfigurationS
 
     public async Task AddAccountAsync(AccountInfo account, string? expectedProviderFingerprint = null, CancellationToken ct = default)
     {
-        await _fileLock.WaitAsync(ct);
+        await ConfigFile.Lock.WaitAsync(ct);
         try
         {
             var (root, accountsArray) = await ReadConfigAsync(ct);
@@ -95,13 +94,13 @@ public sealed partial class AccountConfigurationService : IAccountConfigurationS
         }
         finally
         {
-            _fileLock.Release();
+            ConfigFile.Lock.Release();
         }
     }
 
     public async Task UpdateAccountAsync(AccountInfo account, string? expectedProviderFingerprint = null, CancellationToken ct = default)
     {
-        await _fileLock.WaitAsync(ct);
+        await ConfigFile.Lock.WaitAsync(ct);
         try
         {
             var (root, accountsArray) = await ReadConfigAsync(ct);
@@ -133,13 +132,13 @@ public sealed partial class AccountConfigurationService : IAccountConfigurationS
         }
         finally
         {
-            _fileLock.Release();
+            ConfigFile.Lock.Release();
         }
     }
 
     public async Task SetAdminDisabledAsync(string accountId, bool disabled, string? actorId, CancellationToken ct = default)
     {
-        await _fileLock.WaitAsync(ct);
+        await ConfigFile.Lock.WaitAsync(ct);
         try
         {
             var (root, accountsArray) = await ReadConfigAsync(ct);
@@ -164,7 +163,7 @@ public sealed partial class AccountConfigurationService : IAccountConfigurationS
         }
         finally
         {
-            _fileLock.Release();
+            ConfigFile.Lock.Release();
         }
     }
 
@@ -173,7 +172,7 @@ public sealed partial class AccountConfigurationService : IAccountConfigurationS
         var normalized = AdminEmailAllowList.Normalize(owner)
             ?? throw new ArgumentException("An owner email address is required.", nameof(owner));
 
-        await _fileLock.WaitAsync(ct);
+        await ConfigFile.Lock.WaitAsync(ct);
         try
         {
             var (root, accountsArray) = await ReadConfigAsync(ct);
@@ -196,7 +195,7 @@ public sealed partial class AccountConfigurationService : IAccountConfigurationS
         }
         finally
         {
-            _fileLock.Release();
+            ConfigFile.Lock.Release();
         }
     }
 
@@ -205,7 +204,7 @@ public sealed partial class AccountConfigurationService : IAccountConfigurationS
         string? provider = null;
         string? ownedAccountId = null;
 
-        await _fileLock.WaitAsync(ct);
+        await ConfigFile.Lock.WaitAsync(ct);
         try
         {
             var (root, accountsArray) = await ReadConfigAsync(ct);
@@ -230,7 +229,7 @@ public sealed partial class AccountConfigurationService : IAccountConfigurationS
         }
         finally
         {
-            _fileLock.Release();
+            ConfigFile.Lock.Release();
         }
 
         // The account is removed first, so a failure here cannot leave it configured. Its leftover
@@ -263,7 +262,7 @@ public sealed partial class AccountConfigurationService : IAccountConfigurationS
 
     public async Task<bool> AccountExistsAsync(string accountId, CancellationToken ct = default)
     {
-        await _fileLock.WaitAsync(ct);
+        await ConfigFile.Lock.WaitAsync(ct);
         try
         {
             var (_, accountsArray) = await ReadConfigAsync(ct);
@@ -271,7 +270,7 @@ public sealed partial class AccountConfigurationService : IAccountConfigurationS
         }
         finally
         {
-            _fileLock.Release();
+            ConfigFile.Lock.Release();
         }
     }
 
@@ -337,7 +336,7 @@ public sealed partial class AccountConfigurationService : IAccountConfigurationS
     {
         var configPath = GetConfigPath();
         var json = root.ToJsonString(WriteOptions);
-        await File.WriteAllTextAsync(configPath, json, ct);
+        await ConfigFile.WriteAsync(configPath, json, ct);
     }
 
     /// <summary>

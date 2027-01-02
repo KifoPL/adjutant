@@ -89,9 +89,9 @@ public class ImapProviderServiceTests
     [TestMethod]
     [DataRow("archive")]
     [DataRow("drafts")]
-    public void ResolveConfiguredFolder_ReturnsNullForSpecialUseOnlyAliases(string destination)
+    public void ResolveConfiguredFolder_ReturnsNullForAliasesWithTheirOwnLookup(string destination)
     {
-        // No providerConfig key for these; the provider falls back to SPECIAL-USE lookup.
+        // Archive has no providerConfig key; drafts goes through the draft tools' lookup.
         Assert.IsTrue(MailFolderAliases.TryParse(destination, out var folder));
 
         Assert.IsNull(ImapProviderService.ResolveConfiguredFolder(folder, CustomFolders));

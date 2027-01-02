@@ -8,7 +8,7 @@ namespace Adjutant.Core.Providers;
 /// </summary>
 internal static class GraphMailFlags
 {
-    /// <summary>Page size for a flagged-only or pinned-only search, which has to look past other hits.</summary>
+    /// <summary>Page size for a search by flag, pin or date, which has to look past other hits.</summary>
     internal const int SearchPageSize = 250;
 
     /// <summary>
@@ -35,7 +35,7 @@ internal static class GraphMailFlags
     }
 
     /// <summary>
-    /// Picks the wanted (flagged, pinned) messages out of a <c>$search</c>, which can't filter on those.
+    /// Picks the wanted (flagged, pinned) messages in a date range out of a <c>$search</c>, which can't filter on those.
     /// Reads further pages until <paramref name="count"/> messages match or the results end
     /// (Graph stops a <c>$search</c> at 1,000 results).
     /// </summary>
