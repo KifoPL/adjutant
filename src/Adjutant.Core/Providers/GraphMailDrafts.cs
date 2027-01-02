@@ -56,6 +56,9 @@ internal static partial class GraphMailDrafts
         GraphServiceClient graph, string emailId, DraftResponseKind kind, DraftContent draft,
         bool includeOriginalAttachments, CancellationToken ct)
     {
+        // Refuses an unusable attachment here, before there is a draft to leave behind.
+        var attachments = GraphAttachmentBuilder.Build(draft.Attachments ?? []);
+
         var original = graph.Me.Messages[emailId];
         Message? created = kind switch
         {
@@ -91,11 +94,8 @@ internal static partial class GraphMailDrafts
         if (kind == DraftResponseKind.Forward && !includeOriginalAttachments)
             await DeleteAllAttachmentsAsync(graph, created.Id, ct);
 
-        if (draft.Attachments is { Count: > 0 })
-        {
-            foreach (var attachment in GraphAttachmentBuilder.Build(draft.Attachments))
-                await draftRef.Attachments.PostAsync(attachment, cancellationToken: ct);
-        }
+        foreach (var attachment in attachments)
+            await draftRef.Attachments.PostAsync(attachment, cancellationToken: ct);
 
         var stored = await GetDraftAsync(graph, created.Id, ct);
         return Result(stored, threaded: !string.IsNullOrEmpty(stored.ConversationId));
@@ -104,6 +104,8 @@ internal static partial class GraphMailDrafts
     public static async Task<DraftWriteResult> UpdateAsync(
         GraphServiceClient graph, string draftId, DraftContent changes, CancellationToken ct)
     {
+        // Refuses an unusable attachment here, before the old ones are deleted.
+        var attachments = GraphAttachmentBuilder.Build(changes.Attachments ?? []);
         var current = await RequireDraftAsync(graph, draftId, ct);
 
         var patch = new Message();
@@ -126,11 +128,8 @@ internal static partial class GraphMailDrafts
         if (changes.Attachments is not null)
         {
             await DeleteAllAttachmentsAsync(graph, draftId, ct);
-            if (changes.Attachments.Count > 0)
-            {
-                foreach (var attachment in GraphAttachmentBuilder.Build(changes.Attachments))
-                    await draftRef.Attachments.PostAsync(attachment, cancellationToken: ct);
-            }
+            foreach (var attachment in attachments)
+                await draftRef.Attachments.PostAsync(attachment, cancellationToken: ct);
         }
 
         return Result(current, threaded: !string.IsNullOrEmpty(current.ConversationId));

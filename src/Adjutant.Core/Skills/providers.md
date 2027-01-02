@@ -91,11 +91,12 @@ given account.
 - **Folders**: IMAP folder names are mailbox-specific. The destination
   aliases map to the account's configured folders: `inbox` →
   `inboxFolder`, `sentitems` → `sentFolder`, `trash`/`deleteditems` →
-  `trashFolder`, `spam`/`junkemail` → `junkFolder` (falling back to the
-  server's `\Junk` folder). `archive` and `drafts` use the server's
-  SPECIAL-USE folders (`\Archive`, else Gmail's `\All`; `\Drafts`)
-  when advertised, otherwise a folder with that literal name. Any other
-  value is a literal folder name.
+  `trashFolder`, `spam`/`junkemail` → `junkFolder` (each falling back to
+  the server's `\Sent`, `\Trash` or `\Junk` folder), `drafts` → `draftsFolder` (falling back to
+  the server's `\Drafts` folder, then to a top-level folder named
+  `Drafts`). `archive` uses the server's SPECIAL-USE folder (`\Archive`,
+  else Gmail's `\All`) when advertised, otherwise a folder with that
+  literal name. Any other value is a literal folder name.
 - **Search**: IMAP SEARCH is less powerful than Graph/Gmail; complex
   queries may not match. Falls back to client-side filtering when needed.
 - **Unsubscribe**: `List-Unsubscribe` headers are parsed the same way

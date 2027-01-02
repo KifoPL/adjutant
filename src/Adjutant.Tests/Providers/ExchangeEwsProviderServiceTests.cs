@@ -515,6 +515,20 @@ public class ExchangeEwsProviderServiceTests
     }
 
     [TestMethod]
+    public async Task SearchEmails_ToTheEndOfADay_DoesNotNameTheNextDay()
+    {
+        using var ews = new Ews();
+        ews.Responses["FindItem"] = """
+            <m:FindItemResponse><m:ResponseMessages><m:FindItemResponseMessage ResponseClass="Success"><m:ResponseCode>NoError</m:ResponseCode>
+            <m:RootFolder IncludesLastItemInRange="true"><t:Items/></m:RootFolder></m:FindItemResponseMessage></m:ResponseMessages></m:FindItemResponse>
+            """;
+
+        await ews.Provider().SearchEmailsAsync("ex", "x", toDate: new DateTime(2026, 12, 4).AddTicks(-1));
+
+        Assert.AreEqual("x received:<=03/12/2026", ews.Requests.Single().Descendants(M + "QueryString").Single().Value);
+    }
+
+    [TestMethod]
     public async Task EmailDetails_ReadsAMeetingRequestWithItsRecipients()
     {
         using var ews = new Ews();

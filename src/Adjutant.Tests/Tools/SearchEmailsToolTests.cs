@@ -235,4 +235,29 @@ public class SearchEmailsToolTests
         factExp.Verify();
         provExp.Verify();
     }
+
+    [TestMethod]
+    [DataRow("2026-02-28", "2026-02-28T23:59:59.9999999", DisplayName = "A date is the whole day")]
+    [DataRow("2026-02-28T15:30:00", "2026-02-28T15:30:00.0000000", DisplayName = "A time is kept")]
+    [DataRow("2026-02-28T00:00:00Z", "2026-02-28T00:00:00.0000000Z", DisplayName = "Midnight with a zone is a time")]
+    public async Task SearchEmails_ToDate_IncludesTheWholeDay(string toDate, string expected)
+    {
+        DateTime? passed = null;
+        var provExp = new IProviderServiceCreateExpectations();
+        provExp.Setups.SearchEmailsAsync(
+            "acc-1", "invoice", Arg.Any<int>(), Arg.Any<DateTime?>(), Arg.Validate<DateTime?>(d => { passed = d; return true; }),
+            Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .ReturnValue(Task.FromResult<IEnumerable<EmailMessage>>([]));
+        var regExp = new IAccountRegistryCreateExpectations();
+        regExp.Setups.GetAccountAsync("acc-1")
+            .ReturnValue(Task.FromResult<AccountInfo?>(TestData.CreateAccount(id: "acc-1", provider: "microsoft365")));
+        var factExp = new IProviderServiceFactoryCreateExpectations();
+        factExp.Setups.GetProvider("microsoft365").ReturnValue(provExp.Instance());
+        var tool = new SearchEmailsTool(regExp.Instance(), factExp.Instance(), NullLogger<SearchEmailsTool>.Instance);
+
+        // The MCP SDK reads arguments with System.Text.Json.
+        await tool.SearchEmails("invoice", "acc-1", toDate: JsonSerializer.Deserialize<DateTime>($"\"{toDate}\""));
+
+        Assert.AreEqual(expected, passed!.Value.ToString("O"));
+    }
 }
