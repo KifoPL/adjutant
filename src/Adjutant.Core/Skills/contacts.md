@@ -17,7 +17,8 @@ Lists contacts. Fans out across contact-capable accounts when
 ### `search_contacts(query, accountId?, count=20)`
 
 Full-text search across name, email, company. Fans out across all
-contact-capable accounts when `accountId` is omitted.
+contact-capable accounts when `accountId` is omitted. Microsoft accounts
+match the start of a name or company, and an email address only in full.
 
 ### `get_contact_details(accountId, contactId)`
 

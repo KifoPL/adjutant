@@ -24,7 +24,8 @@ public sealed class UnsubscribeFromEmailTool(
     public async Task<string> UnsubscribeFromEmail(
         [Description("Account ID that owns the email. Obtain from the accountId field returned by get_emails or search_emails.")] string accountId,
         [Description("Email message ID. Obtain from the id field returned by get_emails or search_emails.")] string emailId,
-        [Description("Unsubscribe method: 'auto' (default — tries one-click POST, then returns HTTPS link, then sends mailto), 'one-click' (RFC 8058 POST), 'https' (returns URL for user to open), or 'mailto' (sends unsubscribe email)")] string method = "auto")
+        [Description("Unsubscribe method: 'auto' (default — tries one-click POST, then returns HTTPS link, then sends mailto), 'one-click' (RFC 8058 POST), 'https' (returns URL for user to open), or 'mailto' (sends unsubscribe email)")] string method = "auto",
+        CancellationToken cancellationToken = default)
     {
         logger.LogInformation("Unsubscribe request: accountId={AccountId}, emailId={EmailId}, method={Method}",
             accountId, emailId, method);
@@ -37,7 +38,7 @@ public sealed class UnsubscribeFromEmailTool(
         try
         {
             var provider = providerFactory.GetProvider(account.Provider);
-            var email = await provider.GetEmailDetailsAsync(accountId, emailId, CancellationToken.None);
+            var email = await provider.GetEmailDetailsAsync(accountId, emailId, cancellationToken);
 
             if (email == null)
                 throw new McpException($"Email '{emailId}' not found in account '{accountId}'");
@@ -54,10 +55,10 @@ public sealed class UnsubscribeFromEmailTool(
             var info = email.UnsubscribeInfo;
             var result = method.ToLowerInvariant() switch
             {
-                "one-click" => await TryOneClickAsync(info),
+                "one-click" => await TryOneClickAsync(info, cancellationToken),
                 "https" => TryHttps(info),
-                "mailto" => await TryMailtoAsync(info, account, provider),
-                "auto" => await TryAutoAsync(info, account, provider),
+                "mailto" => await TryMailtoAsync(info, account, provider, cancellationToken),
+                "auto" => await TryAutoAsync(info, account, provider, cancellationToken),
                 _ => new Models.UnsubscribeResult
                 {
                     Success = false,
@@ -87,12 +88,13 @@ public sealed class UnsubscribeFromEmailTool(
     private async Task<Models.UnsubscribeResult> TryAutoAsync(
         Models.UnsubscribeInfo info,
         Models.AccountInfo account,
-        IProviderService provider)
+        IProviderService provider,
+        CancellationToken cancellationToken)
     {
         // Try one-click first (best option)
         if (info.SupportsOneClick)
         {
-            var result = await unsubscribeExecutor.ExecuteOneClickAsync(info);
+            var result = await unsubscribeExecutor.ExecuteOneClickAsync(info, cancellationToken);
             if (result.Success) return result;
         }
 
@@ -102,7 +104,7 @@ public sealed class UnsubscribeFromEmailTool(
 
         // Fall back to mailto
         if (info.MailtoUrl != null)
-            return await TryMailtoAsync(info, account, provider);
+            return await TryMailtoAsync(info, account, provider, cancellationToken);
 
         return new Models.UnsubscribeResult
         {
@@ -112,9 +114,10 @@ public sealed class UnsubscribeFromEmailTool(
         };
     }
 
-    private async Task<Models.UnsubscribeResult> TryOneClickAsync(Models.UnsubscribeInfo info)
+    private async Task<Models.UnsubscribeResult> TryOneClickAsync(
+        Models.UnsubscribeInfo info, CancellationToken cancellationToken)
     {
-        return await unsubscribeExecutor.ExecuteOneClickAsync(info);
+        return await unsubscribeExecutor.ExecuteOneClickAsync(info, cancellationToken);
     }
 
     private static Models.UnsubscribeResult TryHttps(Models.UnsubscribeInfo info)
@@ -140,7 +143,8 @@ public sealed class UnsubscribeFromEmailTool(
     private async Task<Models.UnsubscribeResult> TryMailtoAsync(
         Models.UnsubscribeInfo info,
         Models.AccountInfo account,
-        IProviderService provider)
+        IProviderService provider,
+        CancellationToken cancellationToken)
     {
         if (info.MailtoUrl == null)
         {
@@ -166,6 +170,8 @@ public sealed class UnsubscribeFromEmailTool(
         try
         {
             var (to, subject, body) = parsed.Value;
+            // A send is not stopped halfway: the caller could not tell whether the email went out.
+            cancellationToken.ThrowIfCancellationRequested();
             await provider.SendEmailAsync(account.Id, to, subject, body, "text", null, null, null, null, null, CancellationToken.None);
 
             return new Models.UnsubscribeResult

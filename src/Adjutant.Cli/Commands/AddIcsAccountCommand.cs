@@ -108,7 +108,15 @@ public class AddIcsAccountCommand : AsyncCommand<AddIcsAccountCommand.Settings>
 
         try
         {
-            // Load existing configuration
+            var providerConfig = new Dictionary<string, string>
+            {
+                { "IcsUrl", icsUrl },
+                { "CacheTtlMinutes", cacheTtlMinutes.ToString() }
+            };
+
+            var permissions = PermissionPrompt.Prompt("ics", providerConfig);
+
+            // Read the file only now, after the last prompt, so that nothing saved meanwhile is lost
             var jsonString = await File.ReadAllTextAsync(configPath);
             var jsonDoc = JsonDocument.Parse(jsonString);
             var root = jsonDoc.RootElement;
@@ -138,14 +146,6 @@ public class AddIcsAccountCommand : AsyncCommand<AddIcsAccountCommand.Settings>
                     ?? new List<Dictionary<string, object>>();
             }
 
-            var providerConfig = new Dictionary<string, string>
-            {
-                { "IcsUrl", icsUrl },
-                { "CacheTtlMinutes", cacheTtlMinutes.ToString() }
-            };
-
-            var permissions = PermissionPrompt.Prompt("ics", providerConfig);
-
             var newAccount = new Dictionary<string, object>
             {
                 { "Id", accountId },
@@ -169,7 +169,7 @@ public class AddIcsAccountCommand : AsyncCommand<AddIcsAccountCommand.Settings>
                 WriteIndented = true
             };
             var updatedJson = JsonSerializer.Serialize(configDict, options);
-            await File.WriteAllTextAsync(configPath, updatedJson);
+            await ConfigFile.WriteAsync(configPath, updatedJson);
 
             AnsiConsole.MarkupLine($"[green]Configuration updated at {configPath}[/]");
             AnsiConsole.WriteLine();

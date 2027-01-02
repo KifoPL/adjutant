@@ -21,4 +21,8 @@
     <ProjectReference Include="../Adjutant.Auth/Adjutant.Auth.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Adjutant.Tests" />
+  </ItemGroup>
+
 </Project>

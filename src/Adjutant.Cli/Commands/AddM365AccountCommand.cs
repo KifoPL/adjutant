@@ -120,7 +120,19 @@ public class AddM365AccountCommand : AsyncCommand<AddM365AccountCommand.Settings
             AnsiConsole.MarkupLine("[green]✓ Authentication successful![/]");
             AnsiConsole.WriteLine();
 
-            // Load existing configuration
+            var domainList = domains.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .ToList();
+
+            var providerConfig = new Dictionary<string, string>
+            {
+                { "TenantId", tenantId },
+                { "ClientId", clientId },
+                { "Scopes", string.Join(",", scopes) }
+            };
+
+            var permissions = PermissionPrompt.Prompt("microsoft365", providerConfig);
+
+            // Read the file only now, after the last prompt, so that nothing saved meanwhile is lost
             var jsonString = await File.ReadAllTextAsync(configPath);
             var jsonDoc = JsonDocument.Parse(jsonString);
             var root = jsonDoc.RootElement;
@@ -152,18 +164,6 @@ public class AddM365AccountCommand : AsyncCommand<AddM365AccountCommand.Settings
             }
 
             // Create new account config (PascalCase to match AdjutantConfiguration model)
-            var domainList = domains.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .ToList();
-
-            var providerConfig = new Dictionary<string, string>
-            {
-                { "TenantId", tenantId },
-                { "ClientId", clientId },
-                { "Scopes", string.Join(",", scopes) }
-            };
-
-            var permissions = PermissionPrompt.Prompt("microsoft365", providerConfig);
-
             var newAccount = new Dictionary<string, object>
             {
                 { "Id", accountId },
@@ -187,7 +187,7 @@ public class AddM365AccountCommand : AsyncCommand<AddM365AccountCommand.Settings
                 WriteIndented = true
             };
             var updatedJson = JsonSerializer.Serialize(configDict, options);
-            await File.WriteAllTextAsync(configPath, updatedJson);
+            await ConfigFile.WriteAsync(configPath, updatedJson);
 
             AnsiConsole.MarkupLine($"[green]✓ Configuration updated at {configPath}[/]");
             AnsiConsole.WriteLine();

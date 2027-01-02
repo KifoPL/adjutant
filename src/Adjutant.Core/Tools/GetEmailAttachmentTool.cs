@@ -33,7 +33,8 @@ public sealed class GetEmailAttachmentTool(
         [Description("Required. Account that owns the email.")] string accountId,
         [Description("Required. Email ID — pass as parameter name 'emailId' (NOT 'messageId'). Use the value from the 'id' field on get_email_details / get_emails / search_emails.")] string emailId,
         [Description("Required. Provider-side attachment ID, from the attachments[] array on get_email_details (e.g. 'part-0' for Gmail/IMAP, an opaque string for Microsoft Graph).")] string attachmentId,
-        [Description("'stash' (default) returns an attachmentId for use in send_email. 'inline' returns base64Content directly; capped at 1 MB.")] string mode = "stash")
+        [Description("'stash' (default) returns an attachmentId for use in send_email. 'inline' returns base64Content directly; capped at 1 MB.")] string mode = "stash",
+        CancellationToken cancellationToken = default)
     {
         ToolGuard.RequireNonEmpty(accountId, nameof(accountId));
         ToolGuard.RequireNonEmpty(emailId, nameof(emailId));
@@ -50,7 +51,7 @@ public sealed class GetEmailAttachmentTool(
         {
             var provider = providerFactory.GetProvider(account.Provider);
             var content = await provider.GetEmailAttachmentContentAsync(
-                accountId, emailId, attachmentId, CancellationToken.None);
+                accountId, emailId, attachmentId, cancellationToken);
 
             if (content == null)
                 throw new McpException($"Attachment '{attachmentId}' on email '{emailId}' was not found or could not be fetched.");

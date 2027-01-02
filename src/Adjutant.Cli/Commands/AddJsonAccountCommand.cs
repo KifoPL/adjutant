@@ -326,7 +326,9 @@ public class AddJsonAccountCommand : AsyncCommand<AddJsonAccountCommand.Settings
 
         try
         {
-            // Load existing configuration
+            var permissions = PermissionPrompt.Prompt("json", providerConfig);
+
+            // Read the file only now, after the last prompt, so that nothing saved meanwhile is lost
             var jsonString2 = await File.ReadAllTextAsync(configPath);
             var jsonDoc2 = JsonDocument.Parse(jsonString2);
             var root = jsonDoc2.RootElement;
@@ -356,8 +358,6 @@ public class AddJsonAccountCommand : AsyncCommand<AddJsonAccountCommand.Settings
                     ?? new List<Dictionary<string, object>>();
             }
 
-            var permissions = PermissionPrompt.Prompt("json", providerConfig);
-
             var newAccount = new Dictionary<string, object>
             {
                 { "id", accountId },
@@ -381,7 +381,7 @@ public class AddJsonAccountCommand : AsyncCommand<AddJsonAccountCommand.Settings
                 WriteIndented = true
             };
             var updatedJson = JsonSerializer.Serialize(configDict, options);
-            await File.WriteAllTextAsync(configPath, updatedJson);
+            await ConfigFile.WriteAsync(configPath, updatedJson);
 
             AnsiConsole.MarkupLine($"[green]Configuration updated at {configPath}[/]");
             AnsiConsole.WriteLine();

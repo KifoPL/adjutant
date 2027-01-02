@@ -50,7 +50,8 @@ public sealed partial class GetContextualEmailSummaryTool(
         [Description("Number of emails to fetch per account, and per keyword when topics is given (default 50)")] int countPerAccount = 50,
         [Description("If true, only analyze unread emails")] bool unreadOnly = false,
         [Description("If true, include a 150-character body preview for each sample email in the results")] bool includeBodyPreview = false,
-        [Description("Maximum number of sample emails to include per topic cluster (default 5)")] int maxSamplesPerCluster = 5)
+        [Description("Maximum number of sample emails to include per topic cluster (default 5)")] int maxSamplesPerCluster = 5,
+        CancellationToken cancellationToken = default)
     {
         logger.LogInformation(
             "Getting contextual email summary: topicsLength={TopicsLength}, countPerAccount={Count}, unreadOnly={UnreadOnly}",
@@ -84,7 +85,7 @@ public sealed partial class GetContextualEmailSummaryTool(
             
             // Fetch emails from all accounts in parallel
             var warnings = new List<AccountReadWarning>();
-            var allEmails = await FetchEmailsFromAllAccountsAsync(accounts, countPerAccount, unreadOnly, searchKeywords, warnings);
+            var allEmails = await FetchEmailsFromAllAccountsAsync(accounts, countPerAccount, unreadOnly, searchKeywords, warnings, cancellationToken);
 
             if (allEmails.Count == 0)
             {
@@ -135,7 +136,8 @@ public sealed partial class GetContextualEmailSummaryTool(
         int countPerAccount,
         bool unreadOnly,
         List<string> searchKeywords,
-        List<AccountReadWarning> warnings)
+        List<AccountReadWarning> warnings,
+        CancellationToken cancellationToken)
     {
         var tasks = accounts.Select(async account =>
         {
@@ -151,7 +153,7 @@ public sealed partial class GetContextualEmailSummaryTool(
                     foreach (var keyword in searchKeywords)
                     {
                         foreach (var email in await provider.SearchEmailsAsync(
-                            account.Id, keyword, countPerAccount, null, null, cancellationToken: CancellationToken.None))
+                            account.Id, keyword, countPerAccount, null, null, cancellationToken: cancellationToken))
                         {
                             // Provider searches have no unread filter.
                             if (!unreadOnly || !email.IsRead)
@@ -163,7 +165,7 @@ public sealed partial class GetContextualEmailSummaryTool(
                 else
                 {
                     return await provider.GetEmailsAsync(
-                        account.Id, countPerAccount, unreadOnly, cancellationToken: CancellationToken.None);
+                        account.Id, countPerAccount, unreadOnly, cancellationToken: cancellationToken);
                 }
             }
             catch (Exception ex)

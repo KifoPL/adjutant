@@ -35,6 +35,9 @@ done with the admin token. Enable Funnel afterwards, as described below.
    `https://adjutant.<tailnet>.ts.net`. It is set by `ADJUTANT_Adjutant__ExternalBaseUrl` in
    `k8s/deployment.yaml` and must match `tailscale.com/hostname`. The server refuses to start
    with a non-loopback `http://` value while keys are enforced.
+   `ADJUTANT_Adjutant__Network__TrustedProxies__0` in the same file must cover the address of the
+   Ingress proxy's pod. Otherwise everyone on the internet shares one rate limit. See
+   [Reverse proxies](configuration.md#reverse-proxies).
 3. **A sign-in provider is configured.** Set one up from **Settings → Sign-in providers**,
    signed in with the admin token. See the [Google](GOOGLE-SETUP.md#admin-console-sign-in-client-http-server)
    or [Microsoft Entra](M365-SETUP.md#admin-console-sign-in-app-http-server) walkthrough.

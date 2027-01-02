@@ -25,7 +25,8 @@ public sealed class GetCalendarEventDetailsTool(
         [Description("IANA timezone name for displaying event times (e.g. `America/Chicago`, `America/New_York`, `Europe/London`, `Asia/Tokyo`). All event times are returned in both UTC and this local timezone.")] string timeZone,
         [Description("Account ID from get_calendar_events")] string accountId,
         [Description("Calendar ID from get_calendar_events, or 'primary' for the default calendar")] string calendarId,
-        [Description("Event ID from get_calendar_events")] string eventId)
+        [Description("Event ID from get_calendar_events")] string eventId,
+        CancellationToken cancellationToken = default)
     {
         logger.LogInformation("Getting calendar event details: accountId={AccountId}, calendarId={CalendarId}, eventId={EventId}, timeZone={TimeZone}",
             accountId, calendarId, eventId, timeZone);
@@ -47,7 +48,7 @@ public sealed class GetCalendarEventDetailsTool(
                 accountId,
                 calendarId ?? "primary",
                 eventId,
-                CancellationToken.None);
+                cancellationToken);
 
             if (evt == null)
                 throw new McpException($"Event '{eventId}' not found in account '{accountId}'");

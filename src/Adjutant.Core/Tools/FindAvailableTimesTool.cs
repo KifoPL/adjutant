@@ -34,7 +34,8 @@ public sealed class FindAvailableTimesTool(
         [Description("Exchange account ID from list_accounts. Omit to use the enabled Exchange account with the highest priority.")] string? accountId = null,
         [Description("Start of working hours in the requested timezone (0-23, default 9).")] int workDayStartHour = 9,
         [Description("End of working hours in the requested timezone (1-24, default 18).")] int workDayEndHour = 18,
-        [Description("Maximum slots to return (default 20).")] int maxSlots = 20)
+        [Description("Maximum slots to return (default 20).")] int maxSlots = 20,
+        CancellationToken cancellationToken = default)
     {
         var zone = TimeZoneHelper.TryGetTimeZone(timeZone)
             ?? throw new McpException($"Invalid IANA timezone '{timeZone}'.");
@@ -71,7 +72,7 @@ public sealed class FindAvailableTimesTool(
         var rangeEnd = TimeZoneHelper.LocalMidnight(last.AddDays(1), zone);
         var busy = new List<(DateTimeOffset Start, DateTimeOffset End)>();
 
-        var ownEvents = (await ews.GetCalendarEventsAsync(account.Id, null, rangeStart.UtcDateTime, rangeEnd.UtcDateTime, MaxOwnEvents, CancellationToken.None)).ToList();
+        var ownEvents = (await ews.GetCalendarEventsAsync(account.Id, null, rangeStart.UtcDateTime, rangeEnd.UtcDateTime, MaxOwnEvents, cancellationToken)).ToList();
         if (ownEvents.Count >= MaxOwnEvents)
             throw new McpException($"The calendar has {MaxOwnEvents} or more events in this range, so availability can't be computed reliably. Narrow startDate and endDate.");
         foreach (var evt in ownEvents.Where(e => !e.IsCancelled && !e.ShowAs.Equals("free", StringComparison.OrdinalIgnoreCase)))
@@ -84,7 +85,7 @@ public sealed class FindAvailableTimesTool(
             .Select(x => x.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (attendeeEmails.Count > 0)
         {
-            var intervals = await ews.GetFreeBusyAsync(account.Id, attendeeEmails, rangeStart, rangeEnd, CancellationToken.None);
+            var intervals = await ews.GetFreeBusyAsync(account.Id, attendeeEmails, rangeStart, rangeEnd, cancellationToken);
             busy.AddRange(intervals.Where(x => !x.Status.Equals("free", StringComparison.OrdinalIgnoreCase))
                 .Select(x => (x.Start, x.End)));
         }

@@ -22,7 +22,8 @@ public sealed class PinEmailTool(
     public async Task<string> PinEmail(
         [Description("Account ID that owns the email. Obtain from the accountId field returned by get_emails or search_emails.")] string accountId,
         [Description("Email message ID to pin. Obtain from the id field returned by get_emails or search_emails.")] string emailId,
-        [Description("True to pin the email, false to unpin it")] bool isPinned)
+        [Description("True to pin the email, false to unpin it")] bool isPinned,
+        CancellationToken cancellationToken = default)
     {
         logger.LogInformation("Pinning email: accountId={AccountId}, emailId={EmailId}, isPinned={IsPinned}",
             accountId, emailId, isPinned);
@@ -36,7 +37,7 @@ public sealed class PinEmailTool(
         try
         {
             var provider = providerFactory.GetProvider(account.Provider);
-            await provider.SetEmailPinAsync(accountId, emailId, isPinned, CancellationToken.None);
+            await provider.SetEmailPinAsync(accountId, emailId, isPinned, cancellationToken);
 
             var response = new
             {

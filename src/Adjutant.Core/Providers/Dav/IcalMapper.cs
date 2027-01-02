@@ -27,13 +27,6 @@ public readonly record struct ExpandedEvent(IcsCalendarEvent Event, Occurrence? 
 /// </summary>
 public static partial class IcalMapper
 {
-    /// <summary>
-    /// Most occurrences one recurring event may expand to in a single query. Ical.Net 4.3.1
-    /// materializes every occurrence in the range, so a rule such as FREQ=MINUTELY over a
-    /// broad range is rejected before expansion rather than exhausting memory.
-    /// </summary>
-    internal const int MaxOccurrencesPerEvent = 10_000;
-
     private const string UtcKeyFormat = "yyyyMMdd'T'HHmmss'Z'";
     private const string DateKeyFormat = "yyyyMMdd";
 
@@ -162,11 +155,13 @@ public static partial class IcalMapper
     /// [<paramref name="windowStartUtc"/>, <paramref name="windowEndUtc"/>). Recurring events are
     /// expanded with slack, so callers filter the mapped events by their UTC range. Overridden
     /// occurrences (VEVENTs with RECURRENCE-ID) replace the master's generated occurrence.
+    /// A query that expands several objects passes one <paramref name="budget"/> for all of them.
     /// </summary>
-    public static IEnumerable<ExpandedEvent> Expand(
+    internal static IEnumerable<ExpandedEvent> Expand(
         IcalCalendar calendar, DateTime windowStartUtc, DateTime windowEndUtc,
-        CancellationToken cancellationToken = default)
+        RecurrenceBudget? budget = null, CancellationToken cancellationToken = default)
     {
+        budget ??= new RecurrenceBudget();
         var overrideKeys = calendar.Events
             .Where(e => e.RecurrenceId is not null)
             .Select(e => (e.Uid, Key: RecurrenceKey(e.RecurrenceId)))
@@ -190,11 +185,12 @@ public static partial class IcalMapper
                     : TimeSpan.Zero;
                 var from = windowStartUtc.AddDays(-1) - (length > TimeSpan.Zero ? length : TimeSpan.Zero);
                 var to = windowEndUtc.AddDays(1);
-                EnsureExpansionIsBounded(evt, from, to);
+                budget.Reserve(evt, from, to);
 
                 foreach (var occurrence in evt.GetOccurrences(new CalDateTime(from, "UTC"), new CalDateTime(to, "UTC")))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    budget.CountOccurrence();
                     var key = RecurrenceKey(occurrence.Period.StartTime);
                     if (!overrideKeys.Contains((evt.Uid, key)))
                         yield return new ExpandedEvent(evt, occurrence, key);
@@ -302,53 +298,6 @@ public static partial class IcalMapper
 
     private static bool IsRecurring(IcsCalendarEvent evt) =>
         evt.RecurrenceRules?.Count > 0 || evt.RecurrenceDates?.Count > 0;
-
-    /// <summary>
-    /// Throws when a recurring event could expand to more than <see cref="MaxOccurrencesPerEvent"/>
-    /// occurrences between <paramref name="from"/> and <paramref name="to"/>. The estimate is an
-    /// upper bound: each BY* list is assumed to multiply the occurrences in a period.
-    /// </summary>
-    private static void EnsureExpansionIsBounded(IcsCalendarEvent evt, DateTime from, DateTime to)
-    {
-        if (evt.DtStart is not null && evt.DtStart.AsUtc > from)
-            from = evt.DtStart.AsUtc;
-
-        double estimate = evt.RecurrenceDates?.Sum(p => p.Count) ?? 0;
-        foreach (var rule in evt.RecurrenceRules ?? [])
-        {
-            var ruleEnd = rule.Until != DateTime.MinValue && rule.Until < to ? rule.Until : to;
-            if (ruleEnd <= from)
-                continue;
-
-            var step = rule.Frequency switch
-            {
-                FrequencyType.Secondly => TimeSpan.FromSeconds(1),
-                FrequencyType.Minutely => TimeSpan.FromMinutes(1),
-                FrequencyType.Hourly => TimeSpan.FromHours(1),
-                FrequencyType.Weekly => TimeSpan.FromDays(7),
-                FrequencyType.Monthly => TimeSpan.FromDays(28),
-                FrequencyType.Yearly => TimeSpan.FromDays(365),
-                _ => TimeSpan.FromDays(1)
-            } * Math.Max(1, rule.Interval);
-
-            double perPeriod = 1;
-            foreach (var count in new[] { rule.BySecond.Count, rule.ByMinute.Count, rule.ByHour.Count, rule.ByDay.Count,
-                         rule.ByMonthDay.Count, rule.ByYearDay.Count, rule.ByWeekNo.Count, rule.ByMonth.Count })
-            {
-                perPeriod *= Math.Max(1, count);
-            }
-
-            var ruleEstimate = (Math.Ceiling((ruleEnd - from) / step) + 1) * perPeriod;
-            estimate += rule.Count > 0 ? Math.Min(ruleEstimate, rule.Count) : ruleEstimate;
-        }
-
-        if (estimate > MaxOccurrencesPerEvent)
-        {
-            throw new ProviderOperationException(
-                $"A recurring event in this calendar repeats too often to list over this date range " +
-                $"(more than {MaxOccurrencesPerEvent:N0} occurrences); narrow startDate and endDate.");
-        }
-    }
 
     public static string BuildNewEventIcs(
         string uid,

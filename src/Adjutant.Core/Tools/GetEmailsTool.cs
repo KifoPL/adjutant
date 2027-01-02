@@ -25,7 +25,8 @@ public sealed class GetEmailsTool(
         [Description("If true, only return unread emails")] bool unreadOnly = false,
         [Description("Folder to read instead of the default view: 'inbox', 'archive', 'trash', 'spam', 'drafts', 'sentitems' (aliases 'deleteditems'='trash', 'junkemail'='spam'), or a folder ID (Microsoft), label ID (Google) or folder name (IMAP). Use this to find a message after move_email.")] string? folder = null,
         [Description("If true, only return flagged emails (starred on Gmail). Covers the same folder as the call without it, so pass folder to look elsewhere.")] bool flaggedOnly = false,
-        [Description("If true, only return emails pinned in Outlook. Works on Microsoft 365 and Outlook.com accounts (emailPins in list_accounts); other accounts are skipped. Covers the same folder as the call without it.")] bool pinnedOnly = false)
+        [Description("If true, only return emails pinned in Outlook. Works on Microsoft 365 and Outlook.com accounts (emailPins in list_accounts); other accounts are skipped. Covers the same folder as the call without it.")] bool pinnedOnly = false,
+        CancellationToken cancellationToken = default)
     {
         logger.LogInformation("Getting emails: accountId={AccountId}, count={Count}, unreadOnly={UnreadOnly}, folder={Folder}, flaggedOnly={FlaggedOnly}, pinnedOnly={PinnedOnly}",
             accountId, count, unreadOnly, folder, flaggedOnly, pinnedOnly);
@@ -68,7 +69,7 @@ public sealed class GetEmailsTool(
                 try
                 {
                     var provider = providerFactory.GetProvider(account!.Provider);
-                    var emails = await provider.GetEmailsAsync(account.Id, count, unreadOnly, folder, flaggedOnly, pinnedOnly, CancellationToken.None);
+                    var emails = await provider.GetEmailsAsync(account.Id, count, unreadOnly, folder, flaggedOnly, pinnedOnly, cancellationToken);
                     return emails;
                 }
                 catch (Exception ex)

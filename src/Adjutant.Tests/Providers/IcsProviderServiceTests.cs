@@ -183,4 +183,63 @@ public class IcsProviderServiceTests
             },
             events.Select(e => (e.Id, e.Start)).ToArray());
     }
+
+    [TestMethod]
+    public async Task GetCalendarEvents_ARuleThatRepeatsEverySecond_IsRefusedBeforeItExpands()
+    {
+        // Ical.Net rejects FREQ=SECONDLY, but this rule has the same effect: 604,800 occurrences a week.
+        var provider = CreateProviderWithFeed(RecurringEvent("flood",
+            "FREQ=MINUTELY;BYSECOND=" + string.Join(',', Enumerable.Range(0, 60))));
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var ex = await Assert.ThrowsExactlyAsync<ProviderOperationException>(() => provider.GetCalendarEventsAsync(
+            "acc-ics", null, new DateTime(2026, 9, 21), new DateTime(2026, 9, 28)));
+
+        StringAssert.Contains(ex.Message, "repeats too often");
+        Assert.IsTrue(GC.GetAllocatedBytesForCurrentThread() - before < 50_000_000, "nothing may be expanded");
+    }
+
+    [TestMethod]
+    public async Task GetCalendarEvents_ManyEventsBelowTheLimitForOneEvent_AreRefusedTogether()
+    {
+        // Each event has about 8,640 occurrences in the expanded range, so one alone is allowed.
+        var one = CreateProviderWithFeed(RecurringEvent("busy-0", "FREQ=MINUTELY"));
+        var many = CreateProviderWithFeed(string.Concat(
+            Enumerable.Range(0, 10).Select(i => RecurringEvent($"busy-{i}", "FREQ=MINUTELY"))));
+        var (start, end) = (new DateTime(2026, 9, 21), new DateTime(2026, 9, 25));
+
+        Assert.AreEqual(50, (await one.GetCalendarEventsAsync("acc-ics", null, start, end)).Count());
+        var ex = await Assert.ThrowsExactlyAsync<ProviderOperationException>(() =>
+            many.GetCalendarEventsAsync("acc-ics", null, start, end));
+
+        StringAssert.Contains(ex.Message, "repeat too often");
+    }
+
+    [TestMethod]
+    [DataRow("20160101T000000Z", "FREQ=MINUTELY;COUNT=9999", 100, DisplayName = "COUNT rules that end before the range")]
+    [DataRow("00010102T000000Z", "FREQ=MINUTELY;UNTIL=20200101T000000Z", 1, DisplayName = "A series that starts in year 1")]
+    public async Task GetCalendarEvents_EventsOutsideTheRangeThatCostTooMuch_AreRefused(string seriesStart, string rule, int events)
+    {
+        var provider = CreateProviderWithFeed(string.Concat(Enumerable.Range(0, events)
+            .Select(i => RecurringEvent($"old-{i}", rule).Replace("20260920T000000Z", seriesStart).Replace("DTEND:20260920T000001Z\r\n", ""))));
+
+        var ex = await Assert.ThrowsExactlyAsync<ProviderOperationException>(() => provider.GetCalendarEventsAsync(
+            "acc-ics", null, new DateTime(2026, 9, 21), new DateTime(2026, 9, 28)));
+
+        StringAssert.Contains(ex.Message, "repeat too often");
+    }
+
+    [TestMethod]
+    public async Task GetCalendarEvents_AFeedAboveTheSizeLimit_IsRefused()
+    {
+        var provider = CreateProviderWithFeed("X-PADDING:" + new string('x', IcsProviderService.MaxFeedBytes) + "\r\n");
+
+        var ex = await Assert.ThrowsExactlyAsync<ProviderOperationException>(() => provider.GetCalendarEventsAsync("acc-ics"));
+
+        StringAssert.Contains(ex.Message, "larger than 10 MB");
+    }
+
+    private static string RecurringEvent(string uid, string rule) =>
+        $"BEGIN:VEVENT\r\nUID:{uid}\r\nSUMMARY:{uid}\r\n" +
+        $"DTSTART:20260920T000000Z\r\nDTEND:20260920T000001Z\r\nRRULE:{rule}\r\nEND:VEVENT\r\n";
 }

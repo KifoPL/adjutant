@@ -23,7 +23,8 @@ public sealed class RespondToEventTool(
         [Description("Response: 'accept', 'tentative', or 'decline'")] string response,
         [Description("Account ID that received the invitation. Always provide this — omitting it uses the account with the highest priority, which may not have the event.")] string? accountId = null,
         [Description("Calendar ID containing the event, or omit for default calendar")] string? calendarId = null,
-        [Description("Optional message to include with the response")] string? comment = null)
+        [Description("Optional message to include with the response")] string? comment = null,
+        CancellationToken cancellationToken = default)
     {
         logger.LogInformation("Responding to event: eventId={EventId}, response={Response}, accountId={AccountId}, calendarId={CalendarId}",
             eventId, response, accountId, calendarId);
@@ -65,7 +66,7 @@ public sealed class RespondToEventTool(
             // Respond to event
             var provider = providerFactory.GetProvider(account.Provider);
             await provider.RespondToEventAsync(
-                account.Id, calendarId ?? "primary", eventId, response, comment, CancellationToken.None);
+                account.Id, calendarId ?? "primary", eventId, response, comment, cancellationToken);
 
             var result = new
             {

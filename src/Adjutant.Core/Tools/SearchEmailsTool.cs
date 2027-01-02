@@ -24,16 +24,21 @@ public sealed class SearchEmailsTool(
         [Description("Account ID to search, or omit for all accounts. Obtain from list_accounts.")] string? accountId = null,
         [Description("Maximum number of results to return per account (default 20)")] int count = 20,
         [Description("Only return emails received on or after this date (ISO 8601 format, e.g. '2026-02-01')")] DateTime? fromDate = null,
-        [Description("Only return emails received on or before this date (ISO 8601 format, e.g. '2026-02-28')")] DateTime? toDate = null,
+        [Description("Only return emails received on or before this date (ISO 8601 format, e.g. '2026-02-28'). A date without a time covers that whole day.")] DateTime? toDate = null,
         [Description("Folder to search instead of the default scope: 'inbox', 'archive', 'trash', 'spam', 'drafts', 'sentitems' (aliases 'deleteditems'='trash', 'junkemail'='spam'), or a folder ID (Microsoft), label ID (Google) or folder name (IMAP). Use this to find a message after move_email.")] string? folder = null,
         [Description("If true, only return flagged emails (starred on Gmail)")] bool flaggedOnly = false,
-        [Description("If true, only return emails pinned in Outlook. Works on Microsoft 365 and Outlook.com accounts (emailPins in list_accounts); other accounts are skipped.")] bool pinnedOnly = false)
+        [Description("If true, only return emails pinned in Outlook. Works on Microsoft 365 and Outlook.com accounts (emailPins in list_accounts); other accounts are skipped.")] bool pinnedOnly = false,
+        CancellationToken cancellationToken = default)
     {
         logger.LogInformation("Searching emails: queryLength={QueryLength}, accountId={AccountId}, count={Count}, folder={Folder}, flaggedOnly={FlaggedOnly}, pinnedOnly={PinnedOnly}",
             query?.Length ?? 0, accountId, count, folder, flaggedOnly, pinnedOnly);
 
         if (string.IsNullOrWhiteSpace(query))
             throw new McpException("query is required");
+
+        // A date without a time arrives as midnight without a zone, and means the whole day.
+        if (toDate is { Kind: DateTimeKind.Unspecified } date && date.TimeOfDay == TimeSpan.Zero)
+            toDate = date + new TimeSpan(TimeSpan.TicksPerDay - 1);
 
         // A failed account is reported here rather than being indistinguishable from one with no data.
         var warnings = new List<object>();
@@ -74,7 +79,7 @@ public sealed class SearchEmailsTool(
                 {
                     var provider = providerFactory.GetProvider(account!.Provider);
                     var emails = await provider.SearchEmailsAsync(
-                        account.Id, query, count, fromDate, toDate, folder, flaggedOnly, pinnedOnly, CancellationToken.None);
+                        account.Id, query, count, fromDate, toDate, folder, flaggedOnly, pinnedOnly, cancellationToken);
                     return emails;
                 }
                 catch (Exception ex)

@@ -30,7 +30,8 @@ public sealed class CreateEventTool(
         [Description("IANA timezone name for the event (e.g. `America/Chicago`, `America/New_York`, `Europe/London`). Required to create events at the correct local time.")] string? timeZone = null,
         [Description("True for an all-day event. start/end are then dates (yyyy-MM-dd, end exclusive) and any time of day is ignored.")] bool isAllDay = false,
         [Description("Makes the event recurring: an RFC 5545 RRULE such as `FREQ=WEEKLY;BYDAY=MO,WE;COUNT=10`, `FREQ=MONTHLY;BYDAY=2TU;UNTIL=20271231T235959Z` or `FREQ=DAILY;INTERVAL=2`. Omit for a single event.")] string? recurrence = null,
-        [Description("Send invitations to the attendees (default true). Set false to add the event without emailing them. Microsoft 365/Outlook.com always send invitations.")] bool notifyAttendees = true)
+        [Description("Send invitations to the attendees (default true). Set false to add the event without emailing them. Microsoft 365/Outlook.com always send invitations.")] bool notifyAttendees = true,
+        CancellationToken cancellationToken = default)
     {
         body = ToolGuard.StripCdataWrapper(body);
         ToolGuard.RequireValidRecurrence(recurrence);
@@ -68,7 +69,7 @@ public sealed class CreateEventTool(
             var provider = providerFactory.GetProvider(account.Provider);
             var created = await provider.CreateEventAsync(
                 account.Id, calendarId, subject, start, end, location, attendees, body, timeZone, isAllDay,
-                recurrence, notifyAttendees, CancellationToken.None);
+                recurrence, notifyAttendees, cancellationToken);
 
             var result = new
             {

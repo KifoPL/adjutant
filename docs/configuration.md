@@ -363,16 +363,21 @@ account's effective permissions.
 | Key            | Default              |
 |----------------|----------------------|
 | `imapPort`     | `993`                |
-| `smtpPort`     | `587` (STARTTLS)     |
+| `smtpPort`     | `587` (STARTTLS, required) |
 | `inboxFolder`  | `INBOX`              |
 | `sentFolder`   | `[Gmail]/Sent Mail`  |
 | `trashFolder`  | `[Gmail]/Trash`      |
 | `junkFolder`   | `[Gmail]/Spam`       |
-| `draftsFolder` | none: the server's SPECIAL-USE `\Drafts` folder |
+| `draftsFolder` | none: found automatically, see below |
 
-`draftsFolder` names the folder the draft tools write to. Without it, the server must advertise a
-SPECIAL-USE `\Drafts` folder; if it doesn't, the draft tools fail with an error naming this setting
-rather than guessing a folder.
+If the Sent, Trash or Junk folder with the configured (or default) name doesn't exist, the folder that
+the server marks as SPECIAL-USE `\Sent`, `\Trash` or `\Junk` is used instead.
+
+`draftsFolder` names the folder that the draft tools write to and that the `drafts` alias reads.
+Without it, that is the server's SPECIAL-USE `\Drafts` folder, else the only top-level folder named
+`Drafts` (in any letter case; under `INBOX` on servers that keep all folders there). If neither
+exists, the draft tools fail with an error naming this setting. Set it when the folder has another
+name, such as a translated one.
 
 **Password storage**: `password` is encrypted at rest via ASP.NET DataProtection — values written by the admin UI or CLI are stored with an `ENC:` prefix and the keystore lives under the data directory (see `docs/security.md`). Plaintext values without the prefix are still readable, so manually-edited entries continue to work.
 
@@ -1032,7 +1037,8 @@ works. Switching that setting between HTTP and HTTPS renames the cookie and sign
 once.
 
 Sign-in is limited to 10 requests per minute per client address and the MCP endpoint to 240 per
-minute per key. Neither is configurable today. See
+minute per key. Wrong admin tokens and wrong MCP credentials have their own limits per client address.
+None of these is configurable today. Behind a reverse proxy, set the [trusted proxies](#reverse-proxies). See
 [Security](security.md#rate-limiting).
 
 ### Draft Marker
@@ -1057,6 +1063,38 @@ export ADJUTANT_Adjutant__Drafts__MarkerName="Assistant"
 ```
 
 The default is `Adjutant`. An empty value turns the marker off.
+
+### Reverse Proxies
+
+Behind a reverse proxy, the server learns the client address and the HTTPS scheme from the
+`X-Forwarded-For` and `X-Forwarded-Proto` headers, and the host from `X-Forwarded-Host`. It believes them only from a proxy on the same host
+(loopback) or from an address in `Adjutant:Network:TrustedProxies`:
+
+```json
+{
+  "Adjutant": {
+    "Network": {
+      "TrustedProxies": ["172.18.0.5", "10.42.0.0/16"]
+    }
+  }
+}
+```
+
+```bash
+export ADJUTANT_Adjutant__Network__TrustedProxies__0="10.42.0.0/16"
+```
+
+Each entry is an IP address or a CIDR network (write its network address, for example `10.42.0.0/16`).
+Trust only addresses that clients can't connect from directly. In Kubernetes, that is the pod network
+when only a `ClusterIP` service exposes the server. A change needs a restart.
+
+Without the entry, the server still works behind the proxy, but:
+
+- all clients of the proxy share one [rate limit](security.md#rate-limiting)
+- the server sees plain HTTP, so sign-in redirects need `Adjutant:ExternalBaseUrl`
+- MCP OAuth does not work, because it requires HTTPS. API keys do
+
+The server logs one warning when it ignores the header, with the address to add.
 
 ### Private Network Hosts
 
@@ -1102,6 +1140,41 @@ outside party picks those URLs. The CLI probe commands
 
 A [provider record's](#provider-records) `AllowedHosts` decides which hosts a user may enter on an
 account. It does not change this list. A private host must be on both lists.
+
+### Attachment Limits
+
+Uploaded files, and files that `get_email_attachment` fetches in `stash` mode, stay in the server's
+memory until they are sent, deleted or expired. These limits bound that memory:
+
+| Setting | Default | Limits |
+|---|---|---|
+| `MaxBytesPerAttachment` | `10485760` (10 MB) | One file |
+| `MaxBytesPerOwner` | `52428800` (50 MB) | All files of one user |
+| `MaxTotalBytes` | `104857600` (100 MB) | All files on the server |
+| `Ttl` | `00:15:00` | How long a file is kept (`hh:mm:ss`) |
+
+```json
+{
+  "Adjutant": {
+    "Attachments": {
+      "MaxBytesPerAttachment": 26214400
+    }
+  }
+}
+```
+
+```bash
+export ADJUTANT_Adjutant__Attachments__MaxBytesPerAttachment=26214400
+```
+
+- Sizes are in bytes. The server reads the limits at startup, so a change needs a restart.
+- `MaxBytesPerOwner` and `MaxTotalBytes` must be at least `MaxBytesPerAttachment`. Otherwise the
+  server does not start.
+- `MaxTotalBytes` covers stored files only. The server needs more memory while it receives, fetches
+  or sends one.
+- A reverse proxy in front of the server can have its own limit on the size of an upload.
+- These limits do not change the 1 MB limit of `inline` mode, the 25 MB limit per sent message, or
+  the 3 MB limit per attachment on Microsoft 365 and Outlook.com.
 
 ### Sensitive Data Protection
 
